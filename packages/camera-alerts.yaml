@@ -343,6 +343,12 @@ globals:
   type: std::function<int(const std::string &)>
   restore_value: false
   initial_value: '[] (const std::string &entity) -> int { int mask = 0; for (size_t i = 0; i < id(camera_detector_source_entities).size(); i++) { if (id(camera_detector_source_entities)[i] == entity && i < id(camera_detector_state_callbacks).size() && id(camera_detector_state_callbacks)[i]) mask |= id(camera_detector_state_callbacks)[i](); } return mask; }'
+# Cooldown is stamped only when camera_alert accepts a request, not when it is
+# queued and later dropped. Each source registers a callback for its own clock.
+- id: camera_source_cooldown_callbacks
+  type: std::vector<std::function<void()>>
+  restore_value: false
+  initial_value: 'std::vector<std::function<void()>>{}'
 
 script:
 - id: camera_clear_timer
@@ -490,7 +496,6 @@ script:
     picture_path: string
     trigger_code: int
     override_request: bool
-    detection_mask: int
     max_hold_ms: int
     requested_ms: int
   then:
@@ -551,6 +556,16 @@ script:
           }
           return true;
       then:
+      - lambda: |-
+          if (!override_request) {
+            for (size_t i = 0;
+                 i < id(camera_alert_source_entities).size(); i++) {
+              if (id(camera_alert_source_entities)[i] == source_entity &&
+                  i < id(camera_source_cooldown_callbacks).size() &&
+                  id(camera_source_cooldown_callbacks)[i])
+                id(camera_source_cooldown_callbacks)[i]();
+            }
+          }
       - lambda: |-
           const uint32_t elapsed = millis() - id(normal_started_ms);
           id(normal_remaining_ms) =

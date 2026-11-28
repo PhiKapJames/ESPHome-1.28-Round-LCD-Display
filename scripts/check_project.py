@@ -313,6 +313,10 @@ def test_configs():
     assert any(item.get('entity_id') == 'weather.example_home' and 'attribute' not in item
                for item in weather_text)
     print('PASS weather clock condition/temperature/humidity source wiring')
+    heartbeat_source_raw=(ROOT/'packages'/'ha-heartbeat-source.yaml').read_text(encoding='utf-8')
+    assert 'Arm the heartbeat timeout at boot' in heartbeat_source_raw
+    assert 'id(ha_heartbeat_timeout).execute();' in heartbeat_source_raw
+    assert 'trigger_on_initial_state: true' in heartbeat_source_raw
     # modern_dashboard's live complication subscribes too; faces without
     # weather must keep zero weather subscriptions.
     md_cfg, md_env = expand_file(ROOT/'tests'/'esp32-c3.yaml')
@@ -666,7 +670,9 @@ def test_configs():
     assert 'id: camera_alert' in camera_source_raw
     assert 'source_entity: ${camera_entity}' in camera_source_raw
     assert 'source_entity: ${ camera_entity | tojson }' not in camera_source_raw
-    assert 'detection_mask: !lambda' in camera_source_raw
+    assert 'detection_mask: !lambda' not in camera_source_raw
+    assert 'id(camera_source_cooldown_callbacks).push_back' in camera_source_raw
+    assert camera_source_raw.count('id(camera_last_auto_${camera_id}) = millis();') == 1
     assert 'max_hold_ms: !lambda' in camera_source_raw
     assert 'camera_max_hold_ms' in camera_source_raw
     assert 'do not queue a duplicate alert' in camera_source_raw
@@ -689,6 +695,9 @@ def test_configs():
     )
     assert 'id(camera_alert_source_entities).push_back' in camera_source_raw
     assert 'id(camera_alert_enabled_callbacks).push_back' in camera_source_raw
+    assert 'id: camera_source_cooldown_callbacks' in camera_alert_raw
+    assert 'id(camera_source_cooldown_callbacks)[i]();' in camera_alert_raw
+    assert '    detection_mask: int\n    max_hold_ms: int' not in camera_alert_raw
 
     camera_trigger_raw=(ROOT/'packages'/'camera-trigger.yaml').read_text(encoding='utf-8')
     assert 'on_press:' in camera_trigger_raw

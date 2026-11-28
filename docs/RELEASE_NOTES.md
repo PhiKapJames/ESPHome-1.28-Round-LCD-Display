@@ -65,7 +65,8 @@ see the [changelog](../CHANGELOG.md).
 
 - Camera detector state is registered by live readers and re-read when a queued
   alert starts. A detector already ON at boot is represented in that mask but
-  does not open an alert by itself; a fully clear queue entry is dropped.
+  does not open an alert by itself; a fully clear queue entry is dropped and
+  does not consume that source's cooldown.
 - The automatic alert maximum now wins over the minimum hold and detector-clear
   delay, and its elapsed time is rollover-safe. Manual snapshots keep the fixed
   hold.
@@ -74,8 +75,8 @@ see the [changelog](../CHANGELOG.md).
   scheduler time. Zero remains valid only where it means "disabled".
 - Unavailable, unknown, non-finite, and stale HA values render as placeholders.
   An optional private heartbeat detects HA source gaps and reconnects without
-  relying on `api.connected` alone; availability redraws never change the
-  backlight or draw over a camera alert.
+  relying on `api.connected` alone, with its timeout armed at boot; availability
+  redraws never change the backlight or draw over a camera alert.
 - Public text substitutions embedded in C++ lambdas are emitted with Jinja
   `tojson`, including quotes, backslashes, apostrophes, Unicode, percent signs,
   and escaped control characters.

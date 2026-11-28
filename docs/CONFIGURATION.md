@@ -76,9 +76,10 @@ device so configuration mistakes are obvious.
 Numeric pages, battery pages, and weather clock fields carry the HA source
 generation with each received value. `unavailable`/`unknown` text, non-finite
 numbers, empty strings, and values from an older generation render as
-placeholders. When `ha_heartbeat_entity` is set, any received heartbeat resets
-the timeout; a heartbeat after a gap starts a new generation so cached values
-are not treated as current until their entities report again. Availability
+placeholders. When `ha_heartbeat_entity` is set, the timeout is armed at boot
+and any received heartbeat resets it; a heartbeat after a gap starts a new
+generation so cached values are not treated as current until their entities
+report again. Availability
 transitions redraw through the normal profiled path only: display OFF and camera
 alert ownership are still respected. `api.connected` alone is not used as proof
 that HA data is current.
@@ -95,8 +96,8 @@ Version 0.5.0 removes the six-page limit from the rotation engine. The display
 maintains an ordered registry populated by page-template instances at boot.
 Each template has a unique `page_id`, integer `page_order`, and
 `page_duration_ms`. All normal-page and clock interstitial durations must be
-integers from 1 to 2147483647 milliseconds; malformed, negative, zero,
-overflowing, or scheduler-sentinel values fail at compile time. Every normal
+integers from 1 to 2147483647 milliseconds; negative, zero, overflowing,
+scheduler-sentinel, or non-integer-literal values fail at compile time. Every normal
 rotation page also exposes a Home Assistant configuration switch named
 **Screen · <page label>**. Turning that switch OFF
 removes the page from rotation; turning it back ON makes it eligible again.

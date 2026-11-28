@@ -40,6 +40,8 @@ esphome:
         id(camera_alert_source_entities).push_back(${ camera_entity | tojson });
         id(camera_alert_enabled_callbacks).push_back(
             [](){ return id(camera_alerts_enabled_${camera_id}).state; });
+        id(camera_source_cooldown_callbacks).push_back(
+            [](){ id(camera_last_auto_${camera_id}) = millis(); });
 
 globals:
 - id: camera_last_auto_${camera_id}
@@ -94,10 +96,6 @@ script:
                      id(camera_picture_path_${camera_id}).state != "unavailable";
           timeout: 3s
 
-      - lambda: |-
-          if (!override_request)
-            id(camera_last_auto_${camera_id}) = millis();
-
       - script.execute:
           id: camera_alert
           source_entity: ${camera_entity}
@@ -109,9 +107,6 @@ script:
             return id(camera_picture_path_${camera_id}).state;
           trigger_code: !lambda return trigger_code;
           override_request: !lambda return override_request;
-          # The engine re-reads live detector state; this parameter is only
-          # the event that submitted the request (used for its label).
-          detection_mask: !lambda return trigger_code;
           max_hold_ms: !lambda |-
             static_assert(${camera_max_hold_ms} >= 0 &&
                           ${camera_max_hold_ms} <= 2147483647,

@@ -3,6 +3,15 @@
 # transition to ON after a gap also starts a new source generation so cached
 # values are not treated as current until their entities report again.
 
+esphome:
+  on_boot:
+  - priority: -50
+    then:
+    - lambda: |-
+        // Arm the heartbeat timeout at boot so an HA gap before the first
+        // heartbeat state is detected too.
+        id(ha_heartbeat_timeout).execute();
+
 binary_sensor:
 - platform: homeassistant
   id: ha_heartbeat_sensor

@@ -66,6 +66,37 @@ return 0;
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), '3 2 0')
 
+    def test_boot_registration_reads_live_person_and_vehicle_states(self):
+        config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-multi-camera.yaml')
+        bodies = [
+            value for value in h.check_project.all_strings(config)
+            if 'Register a live state reader' in value
+            and 'camera.example_driveway' in value
+        ]
+        self.assertEqual(len(bodies), 2)
+        prelude = h.DEFAULT_PRELUDE + """\
+static std::vector<std::string> harness_stub_camera_detector_source_entities;
+static std::vector<std::function<int()>> harness_stub_camera_detector_state_callbacks;
+struct SwitchStub { bool state; };
+static SwitchStub harness_stub_camera_detector_driveway_1{false};
+static SwitchStub harness_stub_camera_detector_driveway_2{true};
+"""
+        main = """\
+harness_body();
+std::printf("%zu %d %d ",
+            harness_stub_camera_detector_source_entities.size(),
+            harness_stub_camera_detector_state_callbacks[0](),
+            harness_stub_camera_detector_state_callbacks[1]());
+harness_stub_camera_detector_driveway_1.state = true;
+std::printf("%d\\n", harness_stub_camera_detector_state_callbacks[0]());
+return 0;
+"""
+        result = h.run_lambda(
+            '\n'.join(bodies), includes=INCLUDES, prelude=prelude,
+            signature='void harness_body()', main_body=main)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '2 0 2 1')
+
     def test_queued_alert_reconciles_live_state_and_preserves_manual(self):
         config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-camera.yaml')
         body = h.find_lambda(config, marker='Reconcile detector state at execution time.')
@@ -110,6 +141,37 @@ return 0;
         # stale clear request; live detector; disabled source; manual override;
         # expired queue entry.
         self.assertEqual(result.stdout.strip(), '01010')
+
+    def test_only_accepted_automatic_alerts_stamp_source_cooldown(self):
+        config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-camera.yaml')
+        body = h.find_lambda(
+            config, marker='i < id(camera_source_cooldown_callbacks).size()')
+        prelude = h.DEFAULT_PRELUDE + """\
+static bool harness_override_request = false;
+#define override_request harness_override_request
+static std::vector<std::string> harness_stub_camera_alert_source_entities;
+static std::vector<std::function<void()>> harness_stub_camera_source_cooldown_callbacks;
+static uint32_t harness_stub_camera_last_auto_test = 0;
+"""
+        main = """\
+harness_stub_camera_alert_source_entities = {"camera.example_camera"};
+harness_stub_camera_source_cooldown_callbacks = {
+    []() { id(camera_last_auto_test) = millis(); }};
+harness_millis = 1000;
+harness_body("camera.example_camera");
+std::printf("%u ", harness_stub_camera_last_auto_test);
+harness_override_request = true;
+harness_millis = 9000;
+harness_body("camera.example_camera");
+std::printf("%u\\n", harness_stub_camera_last_auto_test);
+return 0;
+"""
+        result = h.run_lambda(
+            body, includes=INCLUDES, prelude=prelude,
+            signature='void harness_body(const std::string &source_entity)',
+            main_body=main)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '1000 1000')
 
 
 class AutomaticHoldTest(unittest.TestCase):
@@ -337,6 +399,22 @@ return 0;
                               main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'sunny 4 1 unavailable -1 1')
+
+    def test_heartbeat_timeout_is_armed_at_boot(self):
+        config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-one-metric.yaml')
+        body = h.find_lambda(config, marker='Arm the heartbeat timeout at boot')
+        prelude = """\
+#define id(name) harness_stub_##name
+struct ScriptStub { void execute() { executed++; } int executed = 0; };
+static ScriptStub harness_stub_ha_heartbeat_timeout;
+"""
+        result = h.run_lambda(
+            body, includes=INCLUDES, prelude=prelude,
+            signature='void harness_body()',
+            main_body=('harness_body();\nstd::printf("%d\\n", '
+                       'harness_stub_ha_heartbeat_timeout.executed);\nreturn 0;\n'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '1')
 
     def test_heartbeat_reconnect_starts_a_new_source_generation(self):
         body = h.find_lambda(self.config, marker='if (x && !id(ha_source_connected))')
