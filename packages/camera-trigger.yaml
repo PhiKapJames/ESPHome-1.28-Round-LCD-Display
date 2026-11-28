@@ -15,10 +15,6 @@ binary_sensor:
         source_entity: ${camera_entity}
         detection_mask: !lambda |-
           return id(camera_current_detector_mask)(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
-    - script.execute:
-        id: camera_source_request_${camera_id}
-        trigger_code: ${trigger_code}
-        override_request: false
   on_release:
     then:
     - script.execute:
@@ -47,6 +43,11 @@ text_sensor:
             const bool on = state == "on";
             if (on || state == "off")
               id(camera_detector_state_${camera_id}_${trigger_code}) = on;
+            // With no hard cap, an unhealthy detector must still end an active
+            // alert; keeping the last valid ON would otherwise hold forever.
+            else if (id(camera_alert_active) &&
+                     id(camera_active_max_hold_ms) == 0)
+              id(camera_detector_state_${camera_id}_${trigger_code}) = false;
             id(camera_detector_raw_prev_${camera_id}_${trigger_code}) = state;
             return on && !previous.empty() && previous != "on";
         then:

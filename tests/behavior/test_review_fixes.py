@@ -198,6 +198,8 @@ class DetectorRawStateTest(unittest.TestCase):
 #define id(name) harness_stub_##name
 static std::string harness_stub_camera_detector_raw_prev_driveway_1;
 static bool harness_stub_camera_detector_state_driveway_1 = false;
+static bool harness_stub_camera_alert_active = false;
+static int32_t harness_stub_camera_active_max_hold_ms = 30000;
 static std::vector<std::string> harness_stub_camera_detector_source_entities{
     "camera.example_driveway"};
 static std::vector<std::function<int()>>
@@ -218,6 +220,31 @@ return 0;
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), '1 1 0')
 
+    def test_unavailable_clears_uncapped_active_alert_detector(self):
+        prelude = """\
+#define id(name) harness_stub_##name
+static std::string harness_stub_camera_detector_raw_prev_driveway_1;
+static bool harness_stub_camera_detector_state_driveway_1 = false;
+static bool harness_stub_camera_alert_active = true;
+static int32_t harness_stub_camera_active_max_hold_ms = 0;
+static std::vector<std::string> harness_stub_camera_detector_source_entities{
+    "camera.example_driveway"};
+static std::vector<std::function<int()>>
+    harness_stub_camera_detector_state_callbacks;
+"""
+        main = """\
+boot_step();
+raw_step("on");
+std::printf("%d ", detector_mask("camera.example_driveway"));
+raw_step("unavailable");
+std::printf("%d\\n", detector_mask("camera.example_driveway"));
+return 0;
+"""
+        result = run_snippets(*self.detector_snippets(), prelude=prelude,
+                              main_body=main)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '1 0')
+
     def test_rising_raw_state_reissues_request_after_binary_edge(self):
         reconcile = h.find_lambda(
             self.config, marker='Reconcile detector state at execution time.')
@@ -230,6 +257,7 @@ struct SwitchStub { bool state; };
 static bool harness_stub_display_initialized = true;
 static SwitchStub harness_stub_lcd_backlight_switch{true};
 static bool harness_stub_camera_alert_active = false;
+static int32_t harness_stub_camera_active_max_hold_ms = 30000;
 static std::string harness_stub_camera_detector_raw_prev_driveway_1;
 static bool harness_stub_camera_detector_state_driveway_1 = false;
 static std::vector<std::string> harness_stub_camera_detector_source_entities{

@@ -710,6 +710,10 @@ def test_configs():
     assert 'camera_detection_state' in camera_trigger_raw
     assert 'id(camera_current_detector_mask)' in camera_trigger_raw
     assert 'id: camera_source_request_${camera_id}' in camera_trigger_raw
+    assert 'id: camera_source_request_${camera_id}' not in camera_trigger_raw.split(
+        'text_sensor:', 1)[0], (
+        'binary detector edge must not enqueue a duplicate alert request'
+    )
     assert 'trigger_on_initial_state: false' in camera_trigger_raw
     assert 'source_entity: ${camera_entity}' in camera_trigger_raw
     assert 'source_entity: ${ camera_entity | tojson }' not in camera_trigger_raw

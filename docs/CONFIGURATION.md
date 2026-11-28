@@ -331,14 +331,17 @@ dropped, while a detector that cleared and retriggered supplies a fresh mask.
 A detector already ON at boot is included in that live mask but does not itself
 open an alert. The raw HA text state is authoritative for new triggers, so an ON
 after an `unknown`/`unavailable` gap is not lost when the binary-sensor boolean
-edge arrives first. `unknown`/`unavailable` does not count as OFF for an active
-alert: its hold follows the last valid ON/OFF state.
+edge arrives first. `unknown`/`unavailable` does not count as OFF for a capped
+active alert: its hold follows the last valid ON/OFF state. With no hard cap,
+an unhealthy detector is treated as clear so the alert still ends after
+`camera_clear_delay`.
 
 A successful automatic alert is also bounded by `camera_max_hold_ms`, measured
 from the first successfully decoded image. The default is 30 seconds. The hard
 maximum wins even if a detector is still ON or the clear-delay tail has not
 completed, and its elapsed-time arithmetic is safe across `millis()` rollover.
-Set it to `0` to disable the cap. A camera can override the shared value by
+Set it to `0` to disable the cap, in which case an unavailable detector clears
+the hold instead of keeping it open. A camera can override the shared value by
 supplying `camera_max_hold_ms` in that camera-source entry's `vars`.
 
 Manual snapshot requests do not follow detector state and retain the fixed
