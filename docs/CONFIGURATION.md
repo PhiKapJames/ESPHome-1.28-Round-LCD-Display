@@ -79,8 +79,9 @@ numbers, empty strings, and values from an older generation render as
 placeholders. When `ha_heartbeat_entity` is set, the timeout is armed at boot
 and any received heartbeat resets it; a heartbeat after a gap starts a new
 generation so cached values are not treated as current until their entities
-report again. Availability
-transitions redraw through the normal profiled path only: display OFF and camera
+report again. A device that starts before HA's first heartbeat can briefly show
+placeholders. Availability transitions redraw through the normal profiled path
+only: display OFF and camera
 alert ownership are still respected. `api.connected` alone is not used as proof
 that HA data is current.
 

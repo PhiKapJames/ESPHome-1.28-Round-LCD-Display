@@ -143,35 +143,66 @@ return 0;
         self.assertEqual(result.stdout.strip(), '01010')
 
     def test_only_accepted_automatic_alerts_stamp_source_cooldown(self):
-        config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-camera.yaml')
-        body = h.find_lambda(
+        config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-multi-camera.yaml')
+        condition = h.find_lambda(
+            config, marker='Dropping queued camera request; detector already clear')
+        stamp = h.find_lambda(
             config, marker='i < id(camera_source_cooldown_callbacks).size()')
+        body = f"""\
+auto accepted = [&]() -> bool {{
+{condition}
+}};
+auto stamp_cooldown = [&]() {{
+{stamp}
+}};
+if (accepted()) stamp_cooldown();
+"""
         prelude = h.DEFAULT_PRELUDE + """\
-static bool harness_override_request = false;
-#define override_request harness_override_request
+static bool harness_stub_display_initialized = true;
+static bool harness_stub_camera_alert_active = false;
+struct SwitchStub { bool state; };
+static SwitchStub harness_stub_lcd_backlight_switch{true};
 static std::vector<std::string> harness_stub_camera_alert_source_entities;
+static std::vector<std::function<bool()>> harness_stub_camera_alert_enabled_callbacks;
 static std::vector<std::function<void()>> harness_stub_camera_source_cooldown_callbacks;
-static uint32_t harness_stub_camera_last_auto_test = 0;
+static std::function<int(const std::string &)> harness_stub_camera_current_detector_mask;
+static uint32_t harness_stub_camera_last_auto_driveway = 0;
+static uint32_t harness_stub_camera_last_auto_parking = 0;
 """
         main = """\
-harness_stub_camera_alert_source_entities = {"camera.example_camera"};
-harness_stub_camera_source_cooldown_callbacks = {
-    []() { id(camera_last_auto_test) = millis(); }};
-harness_millis = 1000;
-harness_body("camera.example_camera");
-std::printf("%u ", harness_stub_camera_last_auto_test);
-harness_override_request = true;
-harness_millis = 9000;
-harness_body("camera.example_camera");
-std::printf("%u\\n", harness_stub_camera_last_auto_test);
+auto check = [&](const std::string &entity, int live_mask,
+                 bool override_request, uint32_t now) {
+  harness_millis = now;
+  harness_stub_camera_alert_source_entities = {
+      "camera.example_driveway", "camera.example_parking"};
+  harness_stub_camera_alert_enabled_callbacks = {
+      []() { return true; }, []() { return true; }};
+  harness_stub_camera_source_cooldown_callbacks = {
+      []() { harness_stub_camera_last_auto_driveway = millis(); },
+      []() { harness_stub_camera_last_auto_parking = millis(); }};
+  harness_stub_camera_current_detector_mask =
+      [live_mask](const std::string &) { return live_mask; };
+  harness_body(entity, "test", override_request, static_cast<int>(now));
+  std::printf("%u/%u ", harness_stub_camera_last_auto_driveway,
+              harness_stub_camera_last_auto_parking);
+};
+check("camera.example_driveway", 0, false, 1000);
+check("camera.example_driveway", 1, false, 2000);
+check("camera.example_parking", 2, false, 3000);
+check("camera.example_driveway", 0, true, 4000);
+std::printf("\\n");
 return 0;
 """
         result = h.run_lambda(
             body, includes=INCLUDES, prelude=prelude,
-            signature='void harness_body(const std::string &source_entity)',
+            signature=('void harness_body(const std::string &source_entity, '
+                       'const std::string &status_label, bool override_request, '
+                       'int requested_ms)'),
             main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '1000 1000')
+        # dropped clear request, accepted driveway, accepted parking, manual.
+        self.assertEqual(result.stdout.strip(),
+                         '0/0 2000/0 2000/3000 2000/3000')
 
 
 class AutomaticHoldTest(unittest.TestCase):
