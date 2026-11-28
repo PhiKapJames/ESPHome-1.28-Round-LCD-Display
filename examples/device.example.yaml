@@ -9,6 +9,10 @@ substitutions:
   # Shared hard maximum for successful automatic detector alerts.
   camera_max_hold_ms: '30000'
 
+  # Optional: set to a real binary_sensor.* in your private YAML so HA data gaps
+  # and reconnects are detected. The placeholder is for syntax only.
+  # ha_heartbeat_entity: binary_sensor.example_ha_heartbeat
+
 packages:
   round_minion:
     url: https://github.com/PhiKapJames/ESPHome-1.28-Round-LCD-Display

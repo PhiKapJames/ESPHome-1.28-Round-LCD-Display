@@ -1,11 +1,11 @@
 # Release notes and current source state
 
-The current source version is **0.9.0**. The `esphome.project.version` value
+The current source version is **0.10.0**. The `esphome.project.version` value
 describes the source/firmware behavior; it does not by itself imply that a
 matching GitHub release tag exists. For the complete version-by-version history,
 see the [changelog](../CHANGELOG.md).
 
-## Current 0.9.0 architecture
+## Current 0.10.0 architecture
 
 - ESPHome **2026.11.0 or newer** is required. CI is pinned to
   `ghcr.io/esphome/esphome:2026.11.0`.
@@ -60,6 +60,27 @@ see the [changelog](../CHANGELOG.md).
   which the whole-download timeout needs, and releasing the only image would
   discard the last good frame. ESPHome 2026.11 does decode JPEG as the response
   arrives, so the download buffer now only has to hold JPEG headers.
+
+## 0.10.0 reliability fixes
+
+- Camera detector state is registered by live readers and re-read when a queued
+  alert starts. A detector already ON at boot is represented in that mask but
+  does not open an alert by itself; a fully clear queue entry is dropped.
+- The automatic alert maximum now wins over the minimum hold and detector-clear
+  delay, and its elapsed time is rollover-safe. Manual snapshots keep the fixed
+  hold.
+- `page_duration_ms`, `clock_page_duration_ms`, camera cooldown/refresh/queue,
+  and camera hold settings are validated before narrowing to ESPHome's 32-bit
+  scheduler time. Zero remains valid only where it means "disabled".
+- Unavailable, unknown, non-finite, and stale HA values render as placeholders.
+  An optional private heartbeat detects HA source gaps and reconnects without
+  relying on `api.connected` alone; availability redraws never change the
+  backlight or draw over a camera alert.
+- Public text substitutions embedded in C++ lambdas are emitted with Jinja
+  `tojson`, including quotes, backslashes, apostrophes, Unicode, percent signs,
+  and escaped control characters.
+- Breaking configuration change: `camera_min_hold_time` is now
+  `camera_min_hold_ms` with an integer value such as `'7000'`.
 
 ## Hardware profiles
 
@@ -117,6 +138,11 @@ replace validation of a private device YAML or physical-device testing. See
   source's enable switch when the queued execution starts, added public-example
   mirror fixtures to the CI matrix, made the CI matrix/fixture/docs consistency
   check derived instead of a fixed count, and corrected stale documentation.
+- **0.8.0:** added the seven-face clock lineup and ESPHome 2026.9.1 support.
+- **0.9.0:** rebuilt the weather-station face and raised the toolchain floor to
+  ESPHome 2026.11.0.
+- **0.10.0:** applied the five reliability fixes summarized above and added
+  executable host-side lambda regressions to CI.
 
 ## Historical v0.1.0 migration note
 
@@ -130,4 +156,4 @@ synthetic CI plus privacy checks.
 That original release note described the repository as a **source migration
 candidate** and explicitly did not claim that offline checks proved an ESPHome
 compile or physical-device pass. Those statements remain historically accurate,
-but they no longer describe the current 0.7.3 feature set or CI coverage.
+but they no longer describe the current 0.10.0 feature set or CI coverage.

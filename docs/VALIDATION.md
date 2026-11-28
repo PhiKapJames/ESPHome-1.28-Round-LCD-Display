@@ -31,7 +31,8 @@ The `*-example*` fixtures are local mirrors of the public `examples/` files;
 drift from its mirror, so the documented copy-paste configurations always keep
 compiling against the current template interfaces.
 
-Every matrix job runs both `esphome config` and `esphome compile` using
+Every matrix job runs the offline checks and behavioral suite, then both
+`esphome config` and `esphome compile` using
 `ghcr.io/esphome/esphome:2026.11.0`. The config step additionally fails if
 ESPHome emits `Could not resolve substitution variable`, because that warning can
 otherwise coexist with a successful firmware build. The synthetic fixtures
@@ -52,6 +53,16 @@ To run the repository's offline checks locally:
 ```sh
 python3 scripts/check_public.py
 python3 scripts/check_project.py
+```
+
+The behavioral suite extracts the real C++ lambda bodies from expanded project
+configs and compiles/runs them on the host with explicit stubs. It covers live
+camera detector state, automatic maximum-hold precedence and rollover, numeric
+duration guards, HA availability generations, and safe C++ string encoding. It
+is not an ESPHome runtime and does not replace config validation or compile:
+
+```sh
+python3 -m unittest discover -s tests/behavior -p 'test_*.py' -v
 ```
 
 To run the same real ESPHome toolchain used by CI, from the repository root:
@@ -81,10 +92,14 @@ A first physical migration should verify that identity and Home Assistant
 controls are unchanged, configured pages retain their geometry, the
 `round_minion.display` profiler reports the expected normal-page labels,
 person/vehicle detection and manual snapshot overrides behave as intended,
-automatic alerts honor minimum/clear/max-hold behavior, failure paths return to
-the playlist, display suspension resumes cleanly, and RAM recovers after
-repeated camera alerts. Test an S3 separately before applying the S3 profile to
-additional devices.
+queued alerts re-check live detector state, automatic alerts honor minimum/clear/max-hold
+behavior, failure paths return to the playlist, display suspension resumes
+cleanly, and RAM recovers after repeated camera alerts. If a heartbeat entity
+is configured, disconnect it and confirm unavailable values show placeholders
+without turning the backlight OFF or drawing over a camera alert, then confirm
+the display refreshes after HA returns. Check any custom labels/suffixes with
+quotes or non-ASCII text. Test an S3 separately before applying the S3 profile
+to additional devices.
 
 
 ## Clock face preview renders

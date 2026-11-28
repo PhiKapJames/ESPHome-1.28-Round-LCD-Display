@@ -4,6 +4,36 @@
 
 - No unreleased changes.
 
+## 0.10.0 — 2026-11-28
+
+- Camera detector states are now read from live HA sensor callbacks when an
+  automatic alert starts. Queued requests are reconciled against current state,
+  fully clear requests are dropped, and a detector already ON at boot is
+  represented without opening an alert by itself. Person, vehicle, combined,
+  and manual-only sources remain supported.
+- Automatic alert completion is now a single condition in which a positive hard
+  maximum always wins over the minimum hold and detector-clear delay. Elapsed
+  time uses rollover-safe `uint32_t` subtraction; cancellation cleanup and the
+  fixed manual hold are preserved.
+- Public duration substitutions are validated before narrowing to ESPHome's
+  32-bit scheduler time. Negative, zero where invalid, malformed, overflowing,
+  and scheduler-sentinel values fail at compile time; intentional zero values
+  still mean "disabled". Guards apply to remote package consumers through the
+  shared YAML.
+- HA data availability now distinguishes unavailable, unknown, non-finite, and
+  stale values from current readings using source generations. An optional
+  private heartbeat entity detects HA source gaps and reconnects without using
+  `api.connected` as the sole signal. Availability redraws use the normal
+  profiled path, never change the backlight, and never draw over camera alerts.
+- Text substitutions embedded in C++ lambdas are encoded with Jinja `tojson`.
+  Labels, suffixes, clock styles, camera strings, and HA origins now safely
+  carry quotes, backslashes, apostrophes, Unicode, percent signs, and escaped
+  control characters.
+- Breaking configuration change: `camera_min_hold_time` is renamed to
+  `camera_min_hold_ms` and takes an integer millisecond value.
+- Added executable host-side regressions that extract real lambda bodies from
+  expanded YAML and compile/run them; CI runs the suite in every matrix job.
+
 ## 0.9.0 — 2026-11-20
 
 - Raised the minimum supported ESPHome version to **2026.11.0** and pinned CI
