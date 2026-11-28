@@ -176,42 +176,98 @@ return 0;
 
 
 class DetectorRawStateTest(unittest.TestCase):
-    """Detector masks must follow raw HA validity, not a cached ON state."""
+    """Raw HA detector state drives triggers; last valid state drives holds."""
 
-    def test_unavailable_raw_state_clears_cached_detector_on(self):
-        config = h.expand_fixture(MULTI_CAMERA_CONFIG)
-        validity = h.find_lambda(config, marker='camera detector raw state')
-        boot = h.find_lambda(
-            config, marker='id(camera_detector_driveway_1).state')
-        mask = h.find_lambda(config, marker='int mask = 0;')
+    def setUp(self):
+        self.config = h.expand_fixture(MULTI_CAMERA_CONFIG)
+        self.raw = h.find_lambda(
+            self.config, marker='Raw HA state is authoritative')
+        self.boot = h.find_lambda(
+            self.config, marker='Register a live state reader')
+        self.mask = h.find_lambda(self.config, marker='int mask = 0;')
+
+    def detector_snippets(self):
+        return (
+            f"bool raw_step(const std::string &x) {{\n{self.raw}\n}}",
+            f"void boot_step() {{\n{self.boot}\n}}",
+            f"auto detector_mask = {self.mask};",
+        )
+
+    def test_unavailable_raw_state_keeps_last_valid_detector_for_hold(self):
         prelude = """\
 #define id(name) harness_stub_##name
-struct BinaryStub { bool state; };
-static BinaryStub harness_stub_camera_detector_driveway_1{true};
-static bool harness_stub_camera_detector_valid_driveway_1 = false;
+static std::string harness_stub_camera_detector_raw_prev_driveway_1;
+static bool harness_stub_camera_detector_state_driveway_1 = false;
 static std::vector<std::string> harness_stub_camera_detector_source_entities{
     "camera.example_driveway"};
 static std::vector<std::function<int()>>
     harness_stub_camera_detector_state_callbacks;
 """
-        snippets = (
-            f"void raw_step(const std::string &x) {{\n{validity}\n}}",
-            f"void boot_step() {{\n{boot}\n}}",
-            f"auto detector_mask = {mask};",
-        )
         main = """\
 boot_step();
 raw_step("on");
 std::printf("%d ", detector_mask("camera.example_driveway"));
 raw_step("unavailable");
 std::printf("%d ", detector_mask("camera.example_driveway"));
-raw_step("on");
+raw_step("off");
 std::printf("%d\\n", detector_mask("camera.example_driveway"));
+return 0;
+"""
+        result = run_snippets(*self.detector_snippets(), prelude=prelude,
+                              main_body=main)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '1 1 0')
+
+    def test_rising_raw_state_reissues_request_after_binary_edge(self):
+        reconcile = h.find_lambda(
+            self.config, marker='Reconcile detector state at execution time.')
+        prelude = """\
+#define id(name) harness_stub_##name
+#define ESP_LOGI(...) do {} while (false)
+static uint32_t harness_now_ms = 20000;
+static uint32_t millis() { return harness_now_ms; }
+struct SwitchStub { bool state; };
+static bool harness_stub_display_initialized = true;
+static SwitchStub harness_stub_lcd_backlight_switch{true};
+static bool harness_stub_camera_alert_active = false;
+static std::string harness_stub_camera_detector_raw_prev_driveway_1;
+static bool harness_stub_camera_detector_state_driveway_1 = false;
+static std::vector<std::string> harness_stub_camera_detector_source_entities{
+    "camera.example_driveway"};
+static std::vector<std::function<int()>>
+    harness_stub_camera_detector_state_callbacks;
+static std::vector<std::string> harness_stub_camera_alert_source_entities{
+    "camera.example_driveway"};
+static std::vector<std::function<bool()>>
+    harness_stub_camera_alert_enabled_callbacks{[]() { return true; }};
+static std::vector<std::function<uint32_t()>>
+    harness_stub_camera_source_last_auto_callbacks{[]() { return 0U; }};
+static std::vector<std::function<int32_t()>>
+    harness_stub_camera_source_cooldown_ms_callbacks{
+        []() { return 60000; }};
+static std::function<int(const std::string &)>
+    harness_stub_camera_current_detector_mask;
+"""
+        snippets = self.detector_snippets() + (
+            f"bool request(std::string source_entity, "
+            f"std::string status_label, bool override_request, "
+            f"int requested_ms) {{\n{reconcile}\n}}",
+        )
+        main = """\
+boot_step();
+harness_stub_camera_current_detector_mask = detector_mask;
+raw_step("off");
+raw_step("unavailable");
+std::printf("%d", request("camera.example_driveway", "driveway", false,
+                          19000) ? 1 : 0);
+std::printf("%d\\n", raw_step("on") &&
+             request("camera.example_driveway", "driveway", false, 20000)
+                 ? 1 : 0);
 return 0;
 """
         result = run_snippets(*snippets, prelude=prelude, main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '1 0 1')
+        self.assertEqual(result.stdout.strip(), '01')
 
 
 class QueuedCooldownTest(unittest.TestCase):
@@ -271,7 +327,7 @@ class HardHoldRefreshTest(unittest.TestCase):
                                   {'camera_refresh_interval_ms': '5000'})
         condition = h.find_lambda(
             config, marker='camera_refresh_interval_ms must be')
-        delay = h.find_lambda(config, marker='return 5000;')
+        delay = h.find_lambda(config, marker='return remaining < refresh_interval_ms')
         prelude = """\
 static uint32_t harness_now_ms = 0;
 uint32_t millis() { return harness_now_ms; }
@@ -320,6 +376,7 @@ class DurationValidationTest(unittest.TestCase):
             rf"({key}: ')[^']*(')", rf"\g<1>{value}\g<2>", source, count=1)
         if count == 0:
             anchor = "  friendly_name: CI Only\n"
+            assert anchor in source
             source = source.replace(
                 anchor, anchor + f"  {key}: '{value}'\n", 1)
         # Keep the fixture beside the original so package includes resolve.

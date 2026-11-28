@@ -67,7 +67,9 @@ see the [changelog](../CHANGELOG.md).
   alert starts. A detector already ON at boot is represented in that mask but
   does not open an alert by itself; a fully clear queue entry is dropped and
   does not consume that source's cooldown. Queued requests also recheck the
-  originating source's own cooldown at execution time.
+  originating source's own cooldown at execution time. Raw HA state drives new
+  triggers, so an ON after an availability gap is not lost to an earlier boolean
+  edge; `unknown`/`unavailable` does not end an active alert.
 - The automatic alert maximum now wins over the minimum hold and detector-clear
   delay, and its elapsed time is rollover-safe from the first accepted image.
   Optional refresh stops at the hard cap and shortens its last delay to the

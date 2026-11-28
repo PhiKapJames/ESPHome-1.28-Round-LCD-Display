@@ -71,27 +71,22 @@ return 0;
         bodies = [
             value for value in h.check_project.all_strings(config)
             if 'Register a live state reader' in value
-            and 'camera_detector_valid_driveway_' in value
+            and 'camera_detector_state_driveway_' in value
         ]
         self.assertEqual(len(bodies), 2)
         prelude = h.DEFAULT_PRELUDE + """\
 static std::vector<std::string> harness_stub_camera_detector_source_entities;
 static std::vector<std::function<int()>> harness_stub_camera_detector_state_callbacks;
-struct SwitchStub { bool state; };
-static SwitchStub harness_stub_camera_detector_driveway_1{false};
-static SwitchStub harness_stub_camera_detector_driveway_2{true};
-static bool harness_stub_camera_detector_valid_driveway_1 = false;
-static bool harness_stub_camera_detector_valid_driveway_2 = false;
+static bool harness_stub_camera_detector_state_driveway_1 = true;
+static bool harness_stub_camera_detector_state_driveway_2 = true;
 """
         main = """\
-harness_stub_camera_detector_valid_driveway_1 = true;
-harness_stub_camera_detector_valid_driveway_2 = true;
 harness_body();
 std::printf("%zu %d %d ",
             harness_stub_camera_detector_source_entities.size(),
             harness_stub_camera_detector_state_callbacks[0](),
             harness_stub_camera_detector_state_callbacks[1]());
-harness_stub_camera_detector_driveway_1.state = true;
+harness_stub_camera_detector_state_driveway_1 = false;
 std::printf("%d\\n", harness_stub_camera_detector_state_callbacks[0]());
 return 0;
 """
@@ -99,7 +94,7 @@ return 0;
             '\n'.join(bodies), includes=INCLUDES, prelude=prelude,
             signature='void harness_body()', main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '2 0 2 1')
+        self.assertEqual(result.stdout.strip(), '2 1 2 0')
 
     def test_queued_alert_reconciles_live_state_and_preserves_manual(self):
         config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-camera.yaml')
@@ -455,7 +450,7 @@ static ScriptStub harness_stub_ha_heartbeat_timeout;
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), '1')
 
-    def test_heartbeat_reconnect_starts_a_new_source_generation(self):
+    def test_heartbeat_reconnect_restores_liveness_without_second_bump(self):
         body = h.find_lambda(self.config, marker='if (!id(ha_source_connected))')
         prelude = """\
 #define id(name) harness_stub_##name

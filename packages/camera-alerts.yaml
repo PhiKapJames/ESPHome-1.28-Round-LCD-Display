@@ -42,6 +42,7 @@ esphome:
           id(camera_active_detection_mask) = 0;
           id(camera_detection_clear_ready) = false;
           id(camera_hold_started_ms) = 0;
+          id(camera_active_max_hold_ms) = 0;
           id(camera_snapshot_base_url).clear();
 
           const std::string placeholder =
@@ -414,8 +415,9 @@ script:
   - while:
       condition:
         lambda: |-
-          static_assert(${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 } >= 0 &&
-                        ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 } <= 2147483647,
+          static constexpr int32_t refresh_interval_ms = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+          static_assert(refresh_interval_ms >= 0 &&
+                        refresh_interval_ms <= 2147483647,
                         "camera_refresh_interval_ms must be 0..2147483647");
           const int32_t limit_ms = id(camera_active_max_hold_ms);
           const bool cap_reached =
@@ -424,12 +426,15 @@ script:
                   static_cast<uint32_t>(limit_ms);
           return id(camera_alert_active) &&
                  id(lcd_backlight_switch).state &&
-                 ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 } > 0 &&
+                 refresh_interval_ms > 0 &&
                  id(camera_snapshot_active_slot) != 0 && !cap_reached;
       then:
       # Never sleep past the hard cap; the alert can be torn down while this
       # delay is pending, and a full interval would outlive the alert.
       - delay: !lambda |-
+          static constexpr int32_t refresh_interval_ms = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+          if (refresh_interval_ms <= 0)
+            return 0;
           const int32_t limit_ms = id(camera_active_max_hold_ms);
           if (limit_ms > 0 && id(camera_hold_started_ms) != 0) {
             const uint32_t elapsed =
@@ -438,13 +443,14 @@ script:
               return 0;
             const uint32_t remaining =
                 static_cast<uint32_t>(limit_ms) - elapsed;
-            return remaining < ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 }
-                       ? remaining : ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+            return remaining < refresh_interval_ms
+                       ? remaining : refresh_interval_ms;
           }
-          return ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+          return refresh_interval_ms;
       - if:
           condition:
             lambda: |-
+              static constexpr int32_t refresh_interval_ms = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
               const int32_t limit_ms = id(camera_active_max_hold_ms);
               const bool cap_reached =
                   limit_ms > 0 && id(camera_hold_started_ms) != 0 &&
@@ -452,7 +458,7 @@ script:
                       static_cast<uint32_t>(limit_ms);
               return id(camera_alert_active) &&
                      id(lcd_backlight_switch).state &&
-                     ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 } > 0 &&
+                     refresh_interval_ms > 0 &&
                      id(camera_snapshot_active_slot) != 0 &&
                      id(camera_snapshot_pending_slot) == 0 && !cap_reached;
           then:
@@ -546,12 +552,13 @@ script:
             return false;
 
           if (!override_request) {
-            static_assert(${ (camera_queue_expire_ms | int) if (camera_queue_expire_ms | string) == ((camera_queue_expire_ms | int) | string) else -1 } >= 1 &&
-                          ${ (camera_queue_expire_ms | int) if (camera_queue_expire_ms | string) == ((camera_queue_expire_ms | int) | string) else -1 } <= 2147483647,
+            static constexpr int32_t queue_expire_ms = ${ (camera_queue_expire_ms | int) if (camera_queue_expire_ms | string) == ((camera_queue_expire_ms | int) | string) else -1 };
+            static_assert(queue_expire_ms >= 1 &&
+                          queue_expire_ms <= 2147483647,
                           "camera_queue_expire_ms must be 1..2147483647");
             const uint32_t age =
                 millis() - static_cast<uint32_t>(requested_ms);
-            if (age > ${ (camera_queue_expire_ms | int) if (camera_queue_expire_ms | string) == ((camera_queue_expire_ms | int) | string) else -1 }) {
+            if (age > static_cast<uint32_t>(queue_expire_ms)) {
               ESP_LOGI("camera_alert",
                        "Dropping stale queued camera request (%u ms old)",
                        (unsigned) age);
@@ -818,14 +825,16 @@ script:
               - wait_until:
                   condition:
                     lambda: |-
-                      static_assert(${ (camera_min_hold_ms | int) if (camera_min_hold_ms | string) == ((camera_min_hold_ms | int) | string) else -1 } > 0 &&
-                                    ${ (camera_min_hold_ms | int) if (camera_min_hold_ms | string) == ((camera_min_hold_ms | int) | string) else -1 } <= 2147483647,
+                      static constexpr int32_t min_hold_ms = ${ (camera_min_hold_ms | int) if (camera_min_hold_ms | string) == ((camera_min_hold_ms | int) | string) else -1 };
+                      static_assert(min_hold_ms > 0 &&
+                                    min_hold_ms <= 2147483647,
                                     "camera_min_hold_ms must be 1..2147483647");
                       if (!id(camera_alert_active))
                         return true;
                       const uint32_t elapsed =
                           millis() - id(camera_hold_started_ms);
-                      constexpr uint32_t minimum = ${ (camera_min_hold_ms | int) if (camera_min_hold_ms | string) == ((camera_min_hold_ms | int) | string) else -1 };
+                      constexpr uint32_t minimum =
+                          static_cast<uint32_t>(min_hold_ms);
                       if (max_hold_ms > 0 &&
                           elapsed >= static_cast<uint32_t>(max_hold_ms))
                         return true;

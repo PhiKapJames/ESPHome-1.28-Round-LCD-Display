@@ -329,7 +329,10 @@ delay is cancelled and restarts after the next clear transition. Detector state
 is read again when a queued request starts: a completely clear request is
 dropped, while a detector that cleared and retriggered supplies a fresh mask.
 A detector already ON at boot is included in that live mask but does not itself
-open an alert.
+open an alert. The raw HA text state is authoritative for new triggers, so an ON
+after an `unknown`/`unavailable` gap is not lost when the binary-sensor boolean
+edge arrives first. `unknown`/`unavailable` does not count as OFF for an active
+alert: its hold follows the last valid ON/OFF state.
 
 A successful automatic alert is also bounded by `camera_max_hold_ms`, measured
 from the first successfully decoded image. The default is 30 seconds. The hard
