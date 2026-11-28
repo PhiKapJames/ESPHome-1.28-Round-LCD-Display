@@ -15,8 +15,8 @@
   real detection. Queued requests recheck the originating source's own cooldown
   when execution starts. Raw HA state drives new triggers, so an ON after an
   availability gap is not lost to an earlier boolean edge; `unknown`/`unavailable`
-  does not end a capped active alert, but clears the detector when the hard cap
-  is disabled so an uncapped alert still ends.
+  does not end a capped active alert, but clears the active camera's detector
+  when the hard cap is disabled so an uncapped alert still ends.
 - Automatic alert completion is now a single condition in which a positive hard
   maximum always wins over the minimum hold and detector-clear delay. Elapsed
   time uses rollover-safe `uint32_t` subtraction from the first accepted image;

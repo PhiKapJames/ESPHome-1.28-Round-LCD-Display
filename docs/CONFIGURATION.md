@@ -333,8 +333,8 @@ open an alert. The raw HA text state is authoritative for new triggers, so an ON
 after an `unknown`/`unavailable` gap is not lost when the binary-sensor boolean
 edge arrives first. `unknown`/`unavailable` does not count as OFF for a capped
 active alert: its hold follows the last valid ON/OFF state. With no hard cap,
-an unhealthy detector is treated as clear so the alert still ends after
-`camera_clear_delay`.
+an unhealthy detector on the active camera is treated as clear so the alert
+still ends after `camera_clear_delay`.
 
 A successful automatic alert is also bounded by `camera_max_hold_ms`, measured
 from the first successfully decoded image. The default is 30 seconds. The hard

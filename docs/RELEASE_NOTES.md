@@ -70,7 +70,8 @@ see the [changelog](../CHANGELOG.md).
   originating source's own cooldown at execution time. Raw HA state drives new
   triggers, so an ON after an availability gap is not lost to an earlier boolean
   edge; `unknown`/`unavailable` does not end a capped active alert, but clears
-  the detector when the hard cap is disabled so an uncapped alert still ends.
+  the active camera's detector when the hard cap is disabled so an uncapped
+  alert still ends.
 - The automatic alert maximum now wins over the minimum hold and detector-clear
   delay, and its elapsed time is rollover-safe from the first accepted image.
   Optional refresh stops at the hard cap and shortens its last delay to the
