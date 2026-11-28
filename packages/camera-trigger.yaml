@@ -1,29 +1,42 @@
 # Optional detector contribution for one camera source.
+# Included once per enabled detector. Disabled detector types are not included,
+# so no callback ever references a missing sensor ID.
 binary_sensor:
 - platform: homeassistant
   id: camera_detector_${camera_id}_${trigger_code}
   entity_id: ${trigger_entity}
   internal: true
+  # Initial HA states must be learned but must not themselves open an alert.
   trigger_on_initial_state: false
   on_press:
     then:
-    - lambda: |-
-        id(camera_detection_mask_${camera_id}) |=
-            (1 << (${trigger_code} - 1));
     - script.execute:
         id: camera_detection_state
-        source_entity: "${camera_entity}"
-        detection_mask: !lambda return id(camera_detection_mask_${camera_id});
+        source_entity: ${camera_entity}
+        detection_mask: !lambda |-
+          return id(camera_current_detector_mask)(${ camera_entity | tojson });
     - script.execute:
         id: camera_source_request_${camera_id}
         trigger_code: ${trigger_code}
         override_request: false
   on_release:
     then:
-    - lambda: |-
-        id(camera_detection_mask_${camera_id}) &=
-            ~(1 << (${trigger_code} - 1));
     - script.execute:
         id: camera_detection_state
-        source_entity: "${camera_entity}"
-        detection_mask: !lambda return id(camera_detection_mask_${camera_id});
+        source_entity: ${camera_entity}
+        detection_mask: !lambda |-
+          return id(camera_current_detector_mask)(${ camera_entity | tojson });
+
+esphome:
+  on_boot:
+  - priority: -50
+    then:
+    - lambda: |-
+        // Register a live state reader instead of publishing press/release
+        // values into the queue. This also covers a detector already ON at
+        // boot, whose initial callback is intentionally suppressed.
+        id(camera_detector_source_entities).push_back(${ camera_entity | tojson });
+        id(camera_detector_state_callbacks).push_back([](){
+          return id(camera_detector_${camera_id}_${trigger_code}).state
+                     ? (1 << (${trigger_code} - 1)) : 0;
+        });

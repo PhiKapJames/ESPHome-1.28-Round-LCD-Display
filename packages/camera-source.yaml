@@ -37,17 +37,13 @@ esphome:
         // Register with the shared alert engine so a queued request can
         // re-read this source's enable switch when its execution starts.
         // The key must match the source_entity passed to camera_alert.
-        id(camera_alert_source_entities).push_back("${camera_entity}");
+        id(camera_alert_source_entities).push_back(${ camera_entity | tojson });
         id(camera_alert_enabled_callbacks).push_back(
             [](){ return id(camera_alerts_enabled_${camera_id}).state; });
 
 globals:
 - id: camera_last_auto_${camera_id}
   type: uint32_t
-  restore_value: false
-  initial_value: '0'
-- id: camera_detection_mask_${camera_id}
-  type: int
   restore_value: false
   initial_value: '0'
 
@@ -73,10 +69,13 @@ script:
           // handled by camera_detection_state; do not queue a duplicate alert.
           if (!override_request &&
               id(camera_alert_active) &&
-              id(camera_active_entity) == "${camera_entity}")
+              id(camera_active_entity) == ${ camera_entity | tojson })
             return false;
 
           if (!override_request) {
+            static_assert(${camera_cooldown_ms} >= 0 &&
+                          ${camera_cooldown_ms} <= 2147483647,
+                          "camera_cooldown_ms must be 0..2147483647");
             const uint32_t now_ms = millis();
             const uint32_t last_ms = id(camera_last_auto_${camera_id});
             if (last_ms != 0 &&
@@ -101,18 +100,22 @@ script:
 
       - script.execute:
           id: camera_alert
-          source_entity: "${camera_entity}"
-          source_label: "${camera_source_label}"
-          status_label: "${camera_status_label}"
+          source_entity: ${camera_entity}
+          source_label: ${camera_source_label}
+          status_label: ${camera_status_label}
           picture_path: !lambda |-
             if (!id(camera_picture_path_${camera_id}).has_state())
               return std::string();
             return id(camera_picture_path_${camera_id}).state;
           trigger_code: !lambda return trigger_code;
           override_request: !lambda return override_request;
-          detection_mask: !lambda |-
-            return override_request ? 0 : id(camera_detection_mask_${camera_id});
+          # The engine re-reads live detector state; this parameter is only
+          # the event that submitted the request (used for its label).
+          detection_mask: !lambda return trigger_code;
           max_hold_ms: !lambda |-
+            static_assert(${camera_max_hold_ms} >= 0 &&
+                          ${camera_max_hold_ms} <= 2147483647,
+                          "camera_max_hold_ms must be 0..2147483647");
             return static_cast<int32_t>(${camera_max_hold_ms});
           requested_ms: !lambda return static_cast<int32_t>(millis());
 
