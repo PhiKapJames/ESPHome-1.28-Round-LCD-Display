@@ -21,10 +21,13 @@ esphome:
   - priority: -50
     then:
     - lambda: |-
+        static constexpr long long duration_ms = ${page_duration_ms};
+        static_assert(duration_ms >= 1 && duration_ms <= 2147483647LL,
+                      "page_duration_ms must be 1..2147483647");
         id(rotation_pages).push_back(id(rotation_page_${page_id}));
-        id(rotation_durations).push_back(${page_duration_ms});
+        id(rotation_durations).push_back(static_cast<uint32_t>(duration_ms));
         id(rotation_orders).push_back(${page_order});
-        id(rotation_labels).push_back("${page_label}");
+        id(rotation_labels).push_back(${ page_label | tojson });
         id(rotation_enabled_callbacks).push_back([](){
           return id(rotation_page_enabled_${page_id}).state;
         });
@@ -41,6 +44,12 @@ switch:
   optimistic: true
   restore_mode: ${page_enabled_restore_mode}
 
+globals:
+- id: rotation_sensor_generation_${page_id}
+  type: int
+  restore_value: false
+  initial_value: '-1'
+
 sensor:
 - platform: homeassistant
   id: rotation_sensor_${page_id}
@@ -49,6 +58,18 @@ sensor:
   state_class: measurement
   unit_of_measurement: ${page_unit}
   accuracy_decimals: ${page_decimals}
+  on_value:
+    then:
+    - lambda: |-
+        const int previous = id(rotation_sensor_generation_${page_id});
+        const int next = std::isfinite(x) ? id(ha_source_generation) : -1;
+        id(rotation_sensor_generation_${page_id}) = next;
+        id(ha_availability_changed) =
+            (previous == id(ha_source_generation)) !=
+            (next == id(ha_source_generation));
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);
 
 color:
 - id: rotation_color_${page_id}
@@ -136,7 +157,7 @@ display:
         draw_arc_dot(point[0], point[1], accent);
 
       it.print(120, 71, id(title_font), accent,
-               TextAlign::BASELINE_CENTER, "${page_label}");
+               TextAlign::BASELINE_CENTER, ${ page_label | tojson });
 
       constexpr int PANEL_STYLE = ${page_panel_style};
       static_assert(PANEL_STYLE >= 0 && PANEL_STYLE <= 2,
@@ -160,22 +181,23 @@ display:
       }
 
       const float value = id(rotation_sensor_${page_id}).state;
-      const bool value_ok = std::isfinite(value);
+      const bool value_ok =
+          id(ha_value_current)(id(rotation_sensor_generation_${page_id}), value);
       char value_text[32];
 
       if (value_ok) {
         snprintf(value_text, sizeof(value_text), "%.*f%s",
-                 ${page_decimals}, value, "${page_suffix}");
+                 ${page_decimals}, value, ${ page_suffix | tojson });
 
         int width, offset, baseline, height;
         id(${page_value_font})->measure(value_text, &width, &offset, &baseline, &height);
         if (width > 220 && ${page_decimals} > 0) {
           snprintf(value_text, sizeof(value_text), "%.0f%s",
-                   value, "${page_suffix}");
+                   value, ${ page_suffix | tojson });
         }
       } else {
         snprintf(value_text, sizeof(value_text), "%s%s",
-                 ${page_decimals} > 0 ? "--.-" : "--", "${page_suffix}");
+                 ${page_decimals} > 0 ? "--.-" : "--", ${ page_suffix | tojson });
       }
 
       const int value_baseline =

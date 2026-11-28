@@ -1,0 +1,71 @@
+# Shared Home Assistant data-availability state.
+#
+# Entity state alone cannot distinguish a disconnected HA source from a stale
+# cached reading: ESPHome does not clear sensor states when the API client
+# disappears, and any API client (including log clients with state
+# subscriptions) can look "connected". A private heartbeat entity is therefore
+# optional but recommended: set ha_heartbeat_entity in the private device YAML
+# to a binary_sensor.* that HA updates periodically. Real entity mappings never
+# belong in this public package.
+
+substitutions:
+  ha_heartbeat_entity: ''
+  ha_heartbeat_timeout: 30s
+
+packages:
+  heartbeat_source: !include
+    file: ${ "ha-heartbeat-source.yaml" if ha_heartbeat_entity | string | length > 0 else "ha-heartbeat-unused.yaml" }
+
+globals:
+- id: ha_source_connected
+  type: bool
+  restore_value: false
+  initial_value: 'true'
+- id: ha_source_generation
+  type: int
+  restore_value: false
+  initial_value: '0'
+- id: ha_availability_changed
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: ha_value_current
+  type: std::function<bool(int, float)>
+  restore_value: false
+  # A reading is current only if it arrived from the present HA connection.
+  initial_value: '[](int generation, float value) -> bool { return std::isfinite(value) && id(ha_source_connected) && generation == id(ha_source_generation); }'
+- id: ha_text_current
+  type: std::function<bool(int, const std::string &)>
+  restore_value: false
+  initial_value: '[](int generation, const std::string &value) -> bool { return id(ha_source_connected) && generation == id(ha_source_generation) && !value.empty() && value != "unknown" && value != "unavailable"; }'
+
+script:
+- id: ha_availability_refresh
+  # Redraw through the existing profiled/deferred path only on a real
+  # availability transition. refresh_visible_time already respects display OFF
+  # and camera ownership.
+  parameters:
+    changed: bool
+  then:
+  - if:
+      condition:
+        lambda: return changed;
+      then:
+      - lambda: id(ha_availability_changed) = false;
+      - script.execute: refresh_visible_time
+
+- id: ha_heartbeat_timeout
+  mode: restart
+  then:
+  - delay: ${ha_heartbeat_timeout}
+  - if:
+      condition:
+        lambda: return id(ha_source_connected);
+      then:
+      - lambda: |-
+          id(ha_source_connected) = false;
+          id(ha_source_generation)++;
+          id(ha_availability_changed) = true;
+      - script.execute:
+          id: ha_availability_refresh
+          changed: !lambda return id(ha_availability_changed);

@@ -1,6 +1,8 @@
 # Optional Home Assistant weather source for the weather_station clock face.
 # A standard weather.* entity supplies condition as its state plus temperature,
-# temperature_unit, and humidity attributes.
+# temperature_unit, and humidity attributes. Each value carries the HA source
+# generation it came from, so an unavailable condition or a reconnect cannot
+# leave cached attributes looking current.
 
 text_sensor:
 - platform: homeassistant
@@ -11,6 +13,17 @@ text_sensor:
     then:
     - lambda: |-
         id(clock_weather_condition_value) = x;
+        const int previous = id(clock_weather_condition_generation);
+        const int next =
+            (x.empty() || x == "unknown" || x == "unavailable")
+                ? -1 : id(ha_source_generation);
+        id(clock_weather_condition_generation) = next;
+        id(ha_availability_changed) =
+            (previous == id(ha_source_generation)) !=
+            (next == id(ha_source_generation));
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);
 
 - platform: homeassistant
   id: clock_weather_temperature_unit_source
@@ -21,6 +34,15 @@ text_sensor:
     then:
     - lambda: |-
         id(clock_weather_temperature_unit_value) = x;
+        const int previous = id(clock_weather_unit_generation);
+        const int next = x.empty() ? -1 : id(ha_source_generation);
+        id(clock_weather_unit_generation) = next;
+        id(ha_availability_changed) =
+            (previous == id(ha_source_generation)) !=
+            (next == id(ha_source_generation));
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);
 
 sensor:
 - platform: homeassistant
@@ -32,6 +54,15 @@ sensor:
     then:
     - lambda: |-
         id(clock_weather_temperature_value) = x;
+        const int previous = id(clock_weather_temperature_generation);
+        const int next = std::isfinite(x) ? id(ha_source_generation) : -1;
+        id(clock_weather_temperature_generation) = next;
+        id(ha_availability_changed) =
+            (previous == id(ha_source_generation)) !=
+            (next == id(ha_source_generation));
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);
 
 - platform: homeassistant
   id: clock_weather_humidity_source
@@ -42,3 +73,12 @@ sensor:
     then:
     - lambda: |-
         id(clock_weather_humidity_value) = x;
+        const int previous = id(clock_weather_humidity_generation);
+        const int next = std::isfinite(x) ? id(ha_source_generation) : -1;
+        id(clock_weather_humidity_generation) = next;
+        id(ha_availability_changed) =
+            (previous == id(ha_source_generation)) !=
+            (next == id(ha_source_generation));
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);

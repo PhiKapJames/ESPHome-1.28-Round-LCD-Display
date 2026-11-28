@@ -19,10 +19,13 @@ esphome:
   - priority: -50
     then:
     - lambda: |-
+        static constexpr long long duration_ms = ${page_duration_ms};
+        static_assert(duration_ms >= 1 && duration_ms <= 2147483647LL,
+                      "page_duration_ms must be 1..2147483647");
         id(rotation_pages).push_back(id(rotation_page_${page_id}));
-        id(rotation_durations).push_back(${page_duration_ms});
+        id(rotation_durations).push_back(static_cast<uint32_t>(duration_ms));
         id(rotation_orders).push_back(${page_order});
-        id(rotation_labels).push_back("${page_label}");
+        id(rotation_labels).push_back(${ page_label | tojson });
         id(rotation_enabled_callbacks).push_back([](){
           return id(rotation_page_enabled_${page_id}).state;
         });
@@ -114,8 +117,9 @@ script:
       }
 
       std::string path = id(rotation_camera_picture_${page_id}).state;
-      const std::string expected = "/api/camera_proxy/${page_entity}";
-      std::string base = "${ha_base_url}";
+      const std::string expected =
+          ${ ('/api/camera_proxy/' ~ page_entity) | tojson };
+      std::string base = ${ ha_base_url | tojson };
       while (!base.empty() && base.back() == '/') base.pop_back();
 
       if (path.compare(0, base.size() + 1, base + "/") == 0)
@@ -181,7 +185,7 @@ script:
   - lambda: |-
       id(rotation_camera_phase_${page_id}) = 0;
       id(rotation_camera_image_${page_id}).set_url(
-          "${ha_base_url}/api/camera_proxy/${page_entity}");
+          ${ (ha_base_url ~ '/api/camera_proxy/' ~ page_entity) | tojson });
 
 display:
 - id: !extend main_display
@@ -233,7 +237,7 @@ display:
       const Color accent(20, 155, 220);
       it.filled_ring(120, 120, 116, 113, accent);
       it.print(120, 67, id(title_font), accent,
-               TextAlign::BASELINE_CENTER, "${page_label}");
+               TextAlign::BASELINE_CENTER, ${ page_label | tojson });
 
       const char *line1 = phase == 5 ? "Low RAM" :
                           phase == 4 ? "No image" : "Loading";

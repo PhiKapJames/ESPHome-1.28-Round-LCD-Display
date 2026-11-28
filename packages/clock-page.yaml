@@ -18,18 +18,34 @@ globals:
   type: std::string
   restore_value: false
   initial_value: '"unknown"'
+- id: clock_weather_condition_generation
+  type: int
+  restore_value: false
+  initial_value: '-1'
 - id: clock_weather_temperature_unit_value
   type: std::string
   restore_value: false
   initial_value: '"°"'
+- id: clock_weather_unit_generation
+  type: int
+  restore_value: false
+  initial_value: '-1'
 - id: clock_weather_temperature_value
   type: float
   restore_value: false
   initial_value: 'NAN'
+- id: clock_weather_temperature_generation
+  type: int
+  restore_value: false
+  initial_value: '-1'
 - id: clock_weather_humidity_value
   type: float
   restore_value: false
   initial_value: 'NAN'
+- id: clock_weather_humidity_generation
+  type: int
+  restore_value: false
+  initial_value: '-1'
 
 display:
 - id: !extend main_display
@@ -167,7 +183,10 @@ display:
       };
 
       auto draw_condition_icon = [&](int cx, int cy) {
-        const std::string condition = id(clock_weather_condition_value);
+        std::string condition = id(clock_weather_condition_value);
+        if (!id(ha_text_current)(id(clock_weather_condition_generation),
+                                 condition))
+          condition = "unknown";
 
         if (condition == "sunny") {
           draw_sun(cx, cy);
@@ -223,7 +242,7 @@ display:
         }
       };
 
-      const std::string clock_style = "${clock_face_style}";
+      const std::string clock_style = ${ clock_face_style | tojson };
 
       // -------------------------------------------------------------------
       // ORIGINAL — established nested-ring face, preserved as the default.
@@ -550,21 +569,26 @@ display:
         const float temp = id(clock_weather_temperature_value);
         const float humidity = id(clock_weather_humidity_value);
         const std::string &temp_unit = id(clock_weather_temperature_unit_value);
+        const bool temp_ok = id(ha_value_current)(
+            id(clock_weather_temperature_generation), temp);
+        const bool humidity_ok = id(ha_value_current)(
+            id(clock_weather_humidity_generation), humidity);
+        const bool unit_ok = id(ha_text_current)(
+            id(clock_weather_unit_generation), temp_unit);
 
-        if (std::isfinite(temp)) {
+        if (temp_ok) {
           snprintf(weather_temp, sizeof(weather_temp), "%.0f%s",
-                   temp, temp_unit.empty() ? "°" : temp_unit.c_str());
+                   temp, unit_ok ? temp_unit.c_str() : "°");
         }
-        if (std::isfinite(humidity)) {
+        if (humidity_ok) {
           snprintf(weather_humidity, sizeof(weather_humidity),
                    "%.0f%%", humidity);
         }
 
         draw_centered(70, 176, id(clock_weather_metric_font),
-                      std::isfinite(temp) ? amber : weather_gray,
-                      weather_temp);
+                      temp_ok ? amber : weather_gray, weather_temp);
         draw_centered(170, 176, id(clock_weather_metric_font),
-                      std::isfinite(humidity) ? weather_blue : weather_gray,
+                      humidity_ok ? weather_blue : weather_gray,
                       weather_humidity);
 
         return;
@@ -575,4 +599,4 @@ display:
       it.fill(background);
       draw_centered(120, 92, id(clock_small_font), red, "CLOCK STYLE");
       draw_centered(120, 126, id(clock_small_font), white, "UNKNOWN");
-      draw_centered(120, 164, id(clock_tiny_font), gray, "${clock_face_style}");
+      draw_centered(120, 164, id(clock_tiny_font), gray, ${ clock_face_style | tojson });
