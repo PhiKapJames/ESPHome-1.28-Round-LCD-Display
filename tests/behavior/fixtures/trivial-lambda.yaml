@@ -1,0 +1,13 @@
+# SYNTHETIC fixture for the host-side C++ harness. NOT an ESPHome device config.
+# The answer flows through the real substitution resolver (check_project.expand_file)
+# so the harness is proven to compile text taken from an *expanded* YAML tree.
+substitutions:
+  harness_answer: "42"
+script:
+  - id: trivial
+    mode: restart
+    then:
+      - lambda: |-
+          // Value under test is supplied by the fixture substitution above.
+          int value = ${harness_answer};
+          return value;

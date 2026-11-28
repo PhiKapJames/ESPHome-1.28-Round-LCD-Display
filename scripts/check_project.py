@@ -195,7 +195,7 @@ def test_configs():
     assert 'cosf(' not in battery_raw and 'sinf(' not in battery_raw
     assert 'cosf(' not in clock_raw and 'sinf(' not in clock_raw
     assert r'\\${' not in clock_raw, 'Escaped ESPHome substitution found in clock renderer'
-    assert '"${clock_face_style}"' in clock_raw
+    assert '${ clock_face_style | tojson }' in clock_raw
     for page_raw in (metric_raw, battery_raw):
         assert 'MAX_VISIBLE_DOTS = 9' in page_raw
         assert 'more_before' in page_raw and 'more_after' in page_raw
@@ -504,7 +504,6 @@ def test_configs():
         assert f'show_camera_snapshot_{source}' in multi_ids
         assert f'camera_source_request_{source}' in multi_ids
         assert f'camera_last_auto_{source}' in multi_ids
-        assert f'camera_detection_mask_{source}' in multi_ids
         assert f'camera_alerts_enabled_{source}' in multi_ids
     assert 'camera_detector_driveway_1' in multi_ids
     assert 'camera_detector_driveway_2' in multi_ids
@@ -514,6 +513,7 @@ def test_configs():
     assert 'camera_detector_backyard_2' not in multi_ids
     assert 'camera_detector_garage_1' not in multi_ids
     assert 'camera_detector_garage_2' not in multi_ids
+    assert 'camera_detector_state_callbacks' in multi_ids
     assert len([x for x in multi_ids if x.startswith('camera_picture_path_')]) == 6
 
     multi_strings=list(all_strings(multi))
@@ -532,7 +532,7 @@ def test_configs():
     assert 'id(display_suspend_callbacks).push_back' in camera_alert_raw
     assert 'Suspended: display off' in camera_alert_raw
     assert '!id(lcd_backlight_switch).state' in camera_alert_raw
-    assert 'camera_min_hold_time: 7s' in camera_alert_raw
+    assert "camera_min_hold_ms: '7000'" in camera_alert_raw
     assert 'camera_clear_delay: 2s' in camera_alert_raw
     assert "camera_max_hold_ms: '30000'" in camera_alert_raw
     assert 'max_hold_ms: int' in camera_alert_raw
@@ -646,7 +646,7 @@ def test_configs():
     battery_source_raw=(ROOT/'packages'/'page-battery.yaml').read_text(encoding='utf-8')
     page_camera_source_raw=(ROOT/'packages'/'page-camera.yaml').read_text(encoding='utf-8')
     for page_source_raw in (numeric_source_raw, battery_source_raw, page_camera_source_raw):
-        assert 'id(rotation_labels).push_back("${page_label}")' in page_source_raw
+        assert 'id(rotation_labels).push_back(${ page_label | tojson })' in page_source_raw
         assert 'id(rotation_enabled_callbacks).push_back' in page_source_raw
         assert 'id: rotation_page_enabled_${page_id}' in page_source_raw
         assert 'name: "Screen · ${page_label}"' in page_source_raw
@@ -663,7 +663,9 @@ def test_configs():
     camera_source_raw=(ROOT/'packages'/'camera-source.yaml').read_text(encoding='utf-8')
     assert 'name: "Camera Alert · ${camera_source_label}"' in camera_source_raw
     assert '!id(lcd_backlight_switch).state' in camera_source_raw
-    assert 'camera_detection_mask_${camera_id}' in camera_source_raw
+    assert 'id: camera_alert' in camera_source_raw
+    assert 'source_entity: ${camera_entity}' in camera_source_raw
+    assert 'source_entity: ${ camera_entity | tojson }' not in camera_source_raw
     assert 'detection_mask: !lambda' in camera_source_raw
     assert 'max_hold_ms: !lambda' in camera_source_raw
     assert 'camera_max_hold_ms' in camera_source_raw
@@ -692,10 +694,14 @@ def test_configs():
     assert 'on_press:' in camera_trigger_raw
     assert 'on_release:' in camera_trigger_raw
     assert 'camera_detection_state' in camera_trigger_raw
-    assert '|=' in camera_trigger_raw and '&=' in camera_trigger_raw
+    assert 'id(camera_current_detector_mask)' in camera_trigger_raw
+    assert 'id: camera_source_request_${camera_id}' in camera_trigger_raw
+    assert 'trigger_on_initial_state: false' in camera_trigger_raw
+    assert 'source_entity: ${camera_entity}' in camera_trigger_raw
+    assert 'source_entity: ${ camera_entity | tojson }' not in camera_trigger_raw
     print('PASS dynamic rotation registry and empty-registry clock fallback')
     print('PASS LCD Backlight is the shared gate for rotation and camera requests')
-    print('PASS camera detector press/release events maintain per-source active masks')
+    print('PASS camera detector press/release events read live per-source active masks')
     print('PASS active-camera detector changes do not queue duplicate alerts')
 
     # Documentation consistency. Keep current-state docs tied to the actual

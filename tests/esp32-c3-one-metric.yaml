@@ -1,6 +1,7 @@
 # SYNTHETIC CI FIXTURE: optional metric/battery slots disabled.
 substitutions:
   device_name: ci-c3-one-metric
+  ha_heartbeat_entity: binary_sensor.example_ha_heartbeat
 packages:
   round_minion: !include
     file: ../profiles/esp32-c3.yaml

@@ -1,0 +1,12 @@
+# SYNTHETIC fixture: deliberately awkward public substitutions. No private
+# installation values. The real page template must safely encode these inside
+# generated C++ string literals.
+substitutions:
+  device_name: behavior_fixture
+  friendly_name: Behavior Fixture
+  page_label: "Office \"A\" \\ O'Brien <&> ☃ 100%\tOK"
+  page_suffix: '° "unit" \ <&> 100%'
+
+packages:
+  numeric_page: !include
+    file: ../../../packages/page-numeric.yaml
