@@ -361,7 +361,7 @@ script:
               id(normal_is_clock) = true;
               id(normal_page) = id(page_clock);
               static constexpr long long clock_duration_ms =
-                  ${clock_page_duration_ms};
+                  ${ (clock_page_duration_ms | int) if (clock_page_duration_ms | string) == ((clock_page_duration_ms | int) | string) else -1 };
               static_assert(clock_duration_ms >= 1 &&
                             clock_duration_ms <= 2147483647LL,
                             "clock_page_duration_ms must be 1..2147483647");
@@ -419,7 +419,7 @@ script:
               id(normal_is_clock) = true;
               id(normal_page) = id(page_clock);
               static constexpr long long clock_duration_ms =
-                  ${clock_page_duration_ms};
+                  ${ (clock_page_duration_ms | int) if (clock_page_duration_ms | string) == ((clock_page_duration_ms | int) | string) else -1 };
               static_assert(clock_duration_ms >= 1 &&
                             clock_duration_ms <= 2147483647LL,
                             "clock_page_duration_ms must be 1..2147483647");

@@ -1,2 +1,39 @@
-# Intentionally empty package used when no private heartbeat entity is set.
-{}
+# Used when no private heartbeat entity is set. HA liveness then comes from the
+# native API client itself: losing the last state-subscribed client marks cached
+# HA values stale, and the next client connection restores them without a second
+# generation bump.
+
+api:
+  on_client_connected:
+    then:
+    - lambda: |-
+        // API client connected: any client proves transport is alive; fresh
+        // state updates will carry the generation chosen when the gap began.
+        id(ha_availability_changed) = false;
+        if (!id(ha_source_connected)) {
+          id(ha_source_connected) = true;
+          if (!id(ha_source_gap_pending))
+            id(ha_source_generation)++;
+          id(ha_source_gap_pending) = false;
+          id(ha_availability_changed) = true;
+        }
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);
+  on_client_disconnected:
+    then:
+    - lambda: |-
+        // API client disconnected: log-only clients must not invalidate HA
+        // data, so check for another client with a state subscription.
+        id(ha_availability_changed) = false;
+        if (global_api_server != nullptr &&
+            !global_api_server->is_connected_with_state_subscription() &&
+            id(ha_source_connected)) {
+          id(ha_source_connected) = false;
+          id(ha_source_gap_pending) = true;
+          id(ha_source_generation)++;
+          id(ha_availability_changed) = true;
+        }
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);

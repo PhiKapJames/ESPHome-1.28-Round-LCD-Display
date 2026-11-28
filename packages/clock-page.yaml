@@ -242,7 +242,7 @@ display:
         }
       };
 
-      const std::string clock_style = ${ clock_face_style | tojson };
+      const std::string clock_style = ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((clock_face_style.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
 
       // -------------------------------------------------------------------
       // ORIGINAL — established nested-ring face, preserved as the default.
@@ -599,4 +599,4 @@ display:
       it.fill(background);
       draw_centered(120, 92, id(clock_small_font), red, "CLOCK STYLE");
       draw_centered(120, 126, id(clock_small_font), white, "UNKNOWN");
-      draw_centered(120, 164, id(clock_tiny_font), gray, ${ clock_face_style | tojson });
+      draw_centered(120, 164, id(clock_tiny_font), gray, ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((clock_face_style.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());

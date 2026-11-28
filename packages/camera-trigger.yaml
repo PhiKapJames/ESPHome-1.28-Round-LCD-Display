@@ -14,7 +14,7 @@ binary_sensor:
         id: camera_detection_state
         source_entity: ${camera_entity}
         detection_mask: !lambda |-
-          return id(camera_current_detector_mask)(${ camera_entity | tojson });
+          return id(camera_current_detector_mask)(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
     - script.execute:
         id: camera_source_request_${camera_id}
         trigger_code: ${trigger_code}
@@ -25,7 +25,31 @@ binary_sensor:
         id: camera_detection_state
         source_entity: ${camera_entity}
         detection_mask: !lambda |-
-          return id(camera_current_detector_mask)(${ camera_entity | tojson });
+          return id(camera_current_detector_mask)(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+
+text_sensor:
+- platform: homeassistant
+  id: camera_detector_raw_${camera_id}_${trigger_code}
+  entity_id: ${trigger_entity}
+  internal: true
+  on_value:
+    then:
+    - lambda: |-
+        // camera detector raw state: HA binary sensors keep their last boolean
+        // when the entity goes unavailable/unknown, so validity is tracked here.
+        id(camera_detector_valid_${camera_id}_${trigger_code}) =
+            x == "on" || x == "off";
+    - script.execute:
+        id: camera_detection_state
+        source_entity: ${camera_entity}
+        detection_mask: !lambda |-
+          return id(camera_current_detector_mask)(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+
+globals:
+- id: camera_detector_valid_${camera_id}_${trigger_code}
+  type: bool
+  restore_value: false
+  initial_value: 'false'
 
 esphome:
   on_boot:
@@ -35,8 +59,9 @@ esphome:
         // Register a live state reader instead of publishing press/release
         // values into the queue. This also covers a detector already ON at
         // boot, whose initial callback is intentionally suppressed.
-        id(camera_detector_source_entities).push_back(${ camera_entity | tojson });
+        id(camera_detector_source_entities).push_back(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
         id(camera_detector_state_callbacks).push_back([](){
-          return id(camera_detector_${camera_id}_${trigger_code}).state
+          return id(camera_detector_valid_${camera_id}_${trigger_code}) &&
+                         id(camera_detector_${camera_id}_${trigger_code}).state
                      ? (1 << (${trigger_code} - 1)) : 0;
         });

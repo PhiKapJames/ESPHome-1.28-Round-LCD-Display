@@ -79,26 +79,30 @@ numbers, empty strings, and values from an older generation render as
 placeholders. When `ha_heartbeat_entity` is set, the timeout is armed at boot
 and any received heartbeat resets it; a heartbeat after a gap starts a new
 generation so cached values are not treated as current until their entities
-report again. A device that starts before HA's first heartbeat can briefly show
-placeholders. Availability transitions redraw through the normal profiled path
-only: display OFF and camera
-alert ownership are still respected. `api.connected` alone is not used as proof
-that HA data is current.
+report again. Without a heartbeat entity, losing the last state-subscribed API
+client starts the same single-generation gap; the next client connection ends
+it without a second bump, and log-only clients do not invalidate HA data. A
+device that starts before HA's first heartbeat can briefly show placeholders.
+Availability transitions redraw through the normal profiled path only: display
+OFF and camera alert ownership are still respected. `api.connected` alone is
+not used as proof that HA data is current. Weather condition and attributes
+each carry their own generation, so a stale attribute never appears current.
 
 Public text substitutions that appear inside generated C++ strings—page labels
 and suffixes, `clock_face_style`, camera labels, and `ha_base_url`—are emitted
-through Jinja `tojson`. Quotes, backslashes, apostrophes, Unicode, percent
-signs, and escaped control characters therefore remain a single valid C++
-string literal; do not add your own C++ escaping.
+as UTF-8 byte arrays. Quotes, backslashes, apostrophes, astral-plane Unicode
+such as emoji, percent signs, and escaped control characters therefore remain a
+single valid C++ string literal; do not add your own C++ escaping.
 
 ## Rotation page templates
 
 Version 0.5.0 removes the six-page limit from the rotation engine. The display
 maintains an ordered registry populated by page-template instances at boot.
 Each template has a unique `page_id`, integer `page_order`, and
-`page_duration_ms`. All normal-page and clock interstitial durations must be
-integers from 1 to 2147483647 milliseconds; negative, zero, overflowing,
-scheduler-sentinel, or non-integer-literal values fail at compile time. Every normal
+`page_duration_ms`. All normal-page, clock interstitial, and camera duration
+settings must be strict integer milliseconds within their documented ranges;
+negative, zero where invalid, overflowing, scheduler-sentinel, or
+non-integer-literal values fail at compile time. Every normal
 rotation page also exposes a Home Assistant configuration switch named
 **Screen · <page label>**. Turning that switch OFF
 removes the page from rotation; turning it back ON makes it eligible again.
@@ -302,7 +306,7 @@ Shared engine substitutions:
 | `camera_min_hold_ms` | `'7000'` | Minimum display time for a successful automatic person/vehicle alert. |
 | `camera_clear_delay` | `2s` | After the minimum, all enabled detectors for that camera must remain continuously OFF for this long before rotation resumes. |
 | `camera_max_hold_ms` | `'30000'` | Hard maximum for a successful automatic alert's hold/follow phase, measured from the first successful image. `0` disables the hard cap. A camera-source file entry can override this value for that source. |
-| `camera_refresh_interval_ms` | `'0'` | Optional alert-image refresh interval in milliseconds; `0` keeps the established single-snapshot behavior. A value such as `'1000'` requests a new still about once per second, never overlapping downloads. |
+| `camera_refresh_interval_ms` | `'0'` | Optional alert-image refresh interval in strict integer milliseconds; `0` keeps the established single-snapshot behavior. A value such as `'1000'` requests a new still about once per second, never overlapping downloads or running past the hard maximum. |
 | `camera_download_timeout` | `20s` | Whole-download cooperative backstop. |
 | `camera_error_hold_time` | `4s` | Failure-screen duration. |
 | `camera_queue_expire_ms` | `'60000'` | Drop stale automatic requests that waited this long. |
@@ -313,7 +317,9 @@ Shared engine substitutions:
 When `camera_refresh_interval_ms` is greater than zero, the alert renderer uses
 a ping-pong pair of image slots. The last successfully decoded frame remains on
 screen while the inactive slot downloads the next JPEG. A failed or timed-out
-refresh keeps the last good frame visible.
+refresh keeps the last good frame visible. When a hard maximum is configured,
+refresh stops at that cap and its final delay is shortened to the remaining
+time.
 
 Automatic person/vehicle alerts are detector-driven. They remain visible for at
 least `camera_min_hold_ms`, continue while any enabled detector for that
@@ -361,9 +367,11 @@ source sets both trigger flags false but still gets its snapshot button.
 Every source exposes its own **Camera Alert · <SOURCE>** switch, so automatic alerts are
 enabled or disabled independently per camera. Turning that switch OFF also drops
 automatic requests still waiting in the queue: the switch is re-checked when a
-queued request's execution starts, not only when it was submitted. Manual snapshot buttons bypass
-that source's automatic-alert switch and cooldown, but retain the readiness/RAM
-safeguards.
+queued request's execution starts, not only when it was submitted. That
+execution also rechecks the originating source's cooldown, so one source's
+recent alert cannot suppress a different source waiting in the queue. Manual
+snapshot buttons bypass that source's automatic-alert switch and cooldown, but
+retain the readiness/RAM safeguards.
 
 The user-facing diagnostic is **Last Camera Alert**. It remains short, for
 example `FRONT: Person` or `DRIVEWAY: Vehicle`. Manual snapshots do not

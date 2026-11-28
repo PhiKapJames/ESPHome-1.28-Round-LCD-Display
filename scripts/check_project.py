@@ -195,7 +195,7 @@ def test_configs():
     assert 'cosf(' not in battery_raw and 'sinf(' not in battery_raw
     assert 'cosf(' not in clock_raw and 'sinf(' not in clock_raw
     assert r'\\${' not in clock_raw, 'Escaped ESPHome substitution found in clock renderer'
-    assert '${ clock_face_style | tojson }' in clock_raw
+    assert "clock_face_style.encode('utf-8')" in clock_raw
     for page_raw in (metric_raw, battery_raw):
         assert 'MAX_VISIBLE_DOTS = 9' in page_raw
         assert 'more_before' in page_raw and 'more_after' in page_raw
@@ -260,6 +260,9 @@ def test_configs():
     assert str(defaults['display_profile_warn_ms']) == '50'
 
     clock_source = (ROOT/'packages'/'clock-page.yaml').read_text(encoding='utf-8')
+    def utf8_bytes_literal(value):
+        return ('const unsigned char bytes[] = {' +
+                ', '.join(str(byte) for byte in (*value.encode('utf-8'), 0)) + '}')
     for style in supported_clock_styles:
         if style != 'original':
             assert f'if (clock_style == "{style}")' in clock_source
@@ -271,7 +274,7 @@ def test_configs():
         assert env['clock_face_style'] == style
         rendered_strings = list(all_strings(cfg))
         assert any(
-            f'clock_style = "{style}"' in value
+            utf8_bytes_literal(style) in value
             for value in rendered_strings
         ), f'Clock style override did not render: {style}'
         assert not any('\\${clock_face_style}' in value for value in rendered_strings)
@@ -280,7 +283,7 @@ def test_configs():
     default_cfg, default_env = expand_file(ROOT/'tests'/'esp32-c3-one-metric.yaml')
     assert default_env['clock_face_style'] == 'original'
     assert any(
-        'clock_style = "original"' in value
+        utf8_bytes_literal('original') in value
         for value in all_strings(default_cfg)
     )
     print('PASS all selectable clock styles, private overrides, and original default')
@@ -387,7 +390,8 @@ def test_configs():
         config,env=expand_file(ROOT/'tests'/f'{name}.yaml')
         if name == 'esp32-c3':
             assert env['clock_face_style'] == 'modern_dashboard'
-            assert any('clock_style = "modern_dashboard"' in text for text in all_strings(config))
+            assert any(utf8_bytes_literal('modern_dashboard') in text
+                       for text in all_strings(config))
         ids=definition_ids(config)
         assert len(ids)==len(set(ids)),f'Duplicate component IDs: {name}'
         strings=list(all_strings(config))
@@ -650,7 +654,8 @@ def test_configs():
     battery_source_raw=(ROOT/'packages'/'page-battery.yaml').read_text(encoding='utf-8')
     page_camera_source_raw=(ROOT/'packages'/'page-camera.yaml').read_text(encoding='utf-8')
     for page_source_raw in (numeric_source_raw, battery_source_raw, page_camera_source_raw):
-        assert 'id(rotation_labels).push_back(${ page_label | tojson })' in page_source_raw
+        assert 'id(rotation_labels).push_back(' in page_source_raw
+        assert "page_label.encode('utf-8')" in page_source_raw
         assert 'id(rotation_enabled_callbacks).push_back' in page_source_raw
         assert 'id: rotation_page_enabled_${page_id}' in page_source_raw
         assert 'name: "Screen · ${page_label}"' in page_source_raw

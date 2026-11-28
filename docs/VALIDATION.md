@@ -58,7 +58,8 @@ python3 scripts/check_project.py
 The behavioral suite extracts the real C++ lambda bodies from expanded project
 configs and compiles/runs them on the host with explicit stubs. It covers live
 camera detector state, automatic maximum-hold precedence and rollover, numeric
-duration guards, HA availability generations, and safe C++ string encoding. It
+duration guards, HA availability generations, per-source cooldown, hard-cap
+refresh budgeting, stale weather attributes, and safe C++ string encoding. It
 is not an ESPHome runtime and does not replace config validation or compile:
 
 ```sh

@@ -66,20 +66,28 @@ see the [changelog](../CHANGELOG.md).
 - Camera detector state is registered by live readers and re-read when a queued
   alert starts. A detector already ON at boot is represented in that mask but
   does not open an alert by itself; a fully clear queue entry is dropped and
-  does not consume that source's cooldown.
+  does not consume that source's cooldown. Queued requests also recheck the
+  originating source's own cooldown at execution time.
 - The automatic alert maximum now wins over the minimum hold and detector-clear
-  delay, and its elapsed time is rollover-safe. Manual snapshots keep the fixed
-  hold.
+  delay, and its elapsed time is rollover-safe from the first accepted image.
+  Optional refresh stops at the hard cap and shortens its last delay to the
+  remaining time. Manual snapshots keep the fixed hold.
 - `page_duration_ms`, `clock_page_duration_ms`, camera cooldown/refresh/queue,
-  and camera hold settings are validated before narrowing to ESPHome's 32-bit
-  scheduler time. Zero remains valid only where it means "disabled".
+  and camera hold settings must be strict integer milliseconds before narrowing
+  to ESPHome's 32-bit scheduler time. Zero remains valid only where it means
+  "disabled"; scheduler-sentinel, fractional, and overflowing values are
+  rejected.
 - Unavailable, unknown, non-finite, and stale HA values render as placeholders.
   An optional private heartbeat detects HA source gaps and reconnects without
-  relying on `api.connected` alone, with its timeout armed at boot; availability
-  redraws never change the backlight or draw over a camera alert.
-- Public text substitutions embedded in C++ lambdas are emitted with Jinja
-  `tojson`, including quotes, backslashes, apostrophes, Unicode, percent signs,
-  and escaped control characters.
+  relying on `api.connected` alone, with its timeout armed at boot; without a
+  heartbeat, state-subscribed API client connect/disconnect events provide the
+  same one-step gap generation. Log-only clients do not invalidate data.
+  Weather condition and attributes carry their own generations so stale
+  attributes never look current. Availability redraws never change the
+  backlight or draw over a camera alert.
+- Public text substitutions embedded in C++ lambdas are emitted as UTF-8 byte
+  arrays, including quotes, backslashes, apostrophes, astral-plane Unicode such
+  as emoji, percent signs, and escaped control characters.
 - Breaking configuration change: `camera_min_hold_time` is now
   `camera_min_hold_ms` with an integer value such as `'7000'`.
 

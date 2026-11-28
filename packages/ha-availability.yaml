@@ -25,6 +25,12 @@ globals:
   type: int
   restore_value: false
   initial_value: '0'
+# Set when a gap has already advanced the generation. Recovery must not advance
+# it a second time, or readings received during the gap stay stale forever.
+- id: ha_source_gap_pending
+  type: bool
+  restore_value: false
+  initial_value: 'false'
 - id: ha_availability_changed
   type: bool
   restore_value: false
@@ -64,6 +70,7 @@ script:
       then:
       - lambda: |-
           id(ha_source_connected) = false;
+          id(ha_source_gap_pending) = true;
           id(ha_source_generation)++;
           id(ha_availability_changed) = true;
       - script.execute:

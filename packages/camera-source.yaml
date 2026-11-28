@@ -37,11 +37,15 @@ esphome:
         // Register with the shared alert engine so a queued request can
         // re-read this source's enable switch when its execution starts.
         // The key must match the source_entity passed to camera_alert.
-        id(camera_alert_source_entities).push_back(${ camera_entity | tojson });
+        id(camera_alert_source_entities).push_back(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
         id(camera_alert_enabled_callbacks).push_back(
             [](){ return id(camera_alerts_enabled_${camera_id}).state; });
         id(camera_source_cooldown_callbacks).push_back(
             [](){ id(camera_last_auto_${camera_id}) = millis(); });
+        id(camera_source_last_auto_callbacks).push_back(
+            [](){ return id(camera_last_auto_${camera_id}); });
+        id(camera_source_cooldown_ms_callbacks).push_back(
+            [](){ return static_cast<int32_t>(${ (camera_cooldown_ms | int) if (camera_cooldown_ms | string) == ((camera_cooldown_ms | int) | string) else -1 }); });
 
 globals:
 - id: camera_last_auto_${camera_id}
@@ -71,17 +75,17 @@ script:
           // handled by camera_detection_state; do not queue a duplicate alert.
           if (!override_request &&
               id(camera_alert_active) &&
-              id(camera_active_entity) == ${ camera_entity | tojson })
+              id(camera_active_entity) == ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })())
             return false;
 
           if (!override_request) {
-            static_assert(${camera_cooldown_ms} >= 0 &&
-                          ${camera_cooldown_ms} <= 2147483647,
+            static_assert(${ (camera_cooldown_ms | int) if (camera_cooldown_ms | string) == ((camera_cooldown_ms | int) | string) else -1 } >= 0 &&
+                          ${ (camera_cooldown_ms | int) if (camera_cooldown_ms | string) == ((camera_cooldown_ms | int) | string) else -1 } <= 2147483647,
                           "camera_cooldown_ms must be 0..2147483647");
             const uint32_t now_ms = millis();
             const uint32_t last_ms = id(camera_last_auto_${camera_id});
             if (last_ms != 0 &&
-                (uint32_t) (now_ms - last_ms) < ${camera_cooldown_ms})
+                (uint32_t) (now_ms - last_ms) < ${ (camera_cooldown_ms | int) if (camera_cooldown_ms | string) == ((camera_cooldown_ms | int) | string) else -1 })
               return false;
           }
           return true;
@@ -108,10 +112,10 @@ script:
           trigger_code: !lambda return trigger_code;
           override_request: !lambda return override_request;
           max_hold_ms: !lambda |-
-            static_assert(${camera_max_hold_ms} >= 0 &&
-                          ${camera_max_hold_ms} <= 2147483647,
+            static_assert(${ (camera_max_hold_ms | int) if (camera_max_hold_ms | string) == ((camera_max_hold_ms | int) | string) else -1 } >= 0 &&
+                          ${ (camera_max_hold_ms | int) if (camera_max_hold_ms | string) == ((camera_max_hold_ms | int) | string) else -1 } <= 2147483647,
                           "camera_max_hold_ms must be 0..2147483647");
-            return static_cast<int32_t>(${camera_max_hold_ms});
+            return static_cast<int32_t>(${ (camera_max_hold_ms | int) if (camera_max_hold_ms | string) == ((camera_max_hold_ms | int) | string) else -1 });
           requested_ms: !lambda return static_cast<int32_t>(millis());
 
 switch:

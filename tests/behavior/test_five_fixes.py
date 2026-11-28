@@ -71,7 +71,7 @@ return 0;
         bodies = [
             value for value in h.check_project.all_strings(config)
             if 'Register a live state reader' in value
-            and 'camera.example_driveway' in value
+            and 'camera_detector_valid_driveway_' in value
         ]
         self.assertEqual(len(bodies), 2)
         prelude = h.DEFAULT_PRELUDE + """\
@@ -80,8 +80,12 @@ static std::vector<std::function<int()>> harness_stub_camera_detector_state_call
 struct SwitchStub { bool state; };
 static SwitchStub harness_stub_camera_detector_driveway_1{false};
 static SwitchStub harness_stub_camera_detector_driveway_2{true};
+static bool harness_stub_camera_detector_valid_driveway_1 = false;
+static bool harness_stub_camera_detector_valid_driveway_2 = false;
 """
         main = """\
+harness_stub_camera_detector_valid_driveway_1 = true;
+harness_stub_camera_detector_valid_driveway_2 = true;
 harness_body();
 std::printf("%zu %d %d ",
             harness_stub_camera_detector_source_entities.size(),
@@ -107,6 +111,8 @@ struct SwitchStub { bool state; };
 static SwitchStub harness_stub_lcd_backlight_switch{true};
 static std::vector<std::string> harness_stub_camera_alert_source_entities;
 static std::vector<std::function<bool()>> harness_stub_camera_alert_enabled_callbacks;
+static std::vector<std::function<uint32_t()>> harness_stub_camera_source_last_auto_callbacks;
+static std::vector<std::function<int32_t()>> harness_stub_camera_source_cooldown_ms_callbacks;
 static std::function<int(const std::string &)> harness_stub_camera_current_detector_mask;
 """
         main = """\
@@ -165,6 +171,8 @@ static SwitchStub harness_stub_lcd_backlight_switch{true};
 static std::vector<std::string> harness_stub_camera_alert_source_entities;
 static std::vector<std::function<bool()>> harness_stub_camera_alert_enabled_callbacks;
 static std::vector<std::function<void()>> harness_stub_camera_source_cooldown_callbacks;
+static std::vector<std::function<uint32_t()>> harness_stub_camera_source_last_auto_callbacks;
+static std::vector<std::function<int32_t()>> harness_stub_camera_source_cooldown_ms_callbacks;
 static std::function<int(const std::string &)> harness_stub_camera_current_detector_mask;
 static uint32_t harness_stub_camera_last_auto_driveway = 0;
 static uint32_t harness_stub_camera_last_auto_parking = 0;
@@ -448,10 +456,11 @@ static ScriptStub harness_stub_ha_heartbeat_timeout;
         self.assertEqual(result.stdout.strip(), '1')
 
     def test_heartbeat_reconnect_starts_a_new_source_generation(self):
-        body = h.find_lambda(self.config, marker='if (x && !id(ha_source_connected))')
+        body = h.find_lambda(self.config, marker='if (!id(ha_source_connected))')
         prelude = """\
 #define id(name) harness_stub_##name
 static bool harness_stub_ha_source_connected = false;
+static bool harness_stub_ha_source_gap_pending = false;
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = true;
 """
@@ -464,6 +473,7 @@ auto report = [&]() {
 harness_body(true); report();
 harness_body(true); report();
 harness_stub_ha_source_connected = false;
+harness_stub_ha_source_gap_pending = true;
 harness_body(false); report();
 std::printf("\\n");
 return 0;
@@ -472,7 +482,7 @@ return 0;
                               signature='void harness_body(bool x)',
                               main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '151 150 050')
+        self.assertEqual(result.stdout.strip(), '151 150 151')
 
     def test_availability_redraw_respects_backlight_and_camera_alert(self):
         body = h.find_lambda(
@@ -515,14 +525,15 @@ return 0;
                               signature='void harness_body()', main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(),
-                         'Office "A" \\ O\'Brien <&> ☃ 100%\tOK')
+                         'Office "A" \\ O\'Brien <&> ☃ 😀 100%\tOK')
 
     def test_page_suffix_is_a_valid_cpp_string_literal(self):
         config = h.expand_fixture(PUBLIC_TEXT_FIXTURE)
         renderer = h.find_lambda(
             config, marker='snprintf(value_text, sizeof(value_text), "%.*f%s"')
         statement = re.search(
-            r'snprintf\(value_text, sizeof\(value_text\), "%\.\*f%s",.*?\);',
+            r'snprintf\(value_text, sizeof\(value_text\), "%\.\*f%s",'
+            r'.*?text\.c_str\(\); \}\)\(\)\);',
             renderer, re.S)
         self.assertIsNotNone(statement, 'real suffix snprintf was not found')
         body = ('char value_text[32];\n'
@@ -532,7 +543,7 @@ return 0;
         result = h.run_lambda(body, includes=INCLUDES, signature='void harness_body()',
                               main_body='harness_body(); return 0;')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '22.5° "unit" \\ <&> 100%')
+        self.assertEqual(result.stdout.strip(), '22.5° "unit" \\ <&> 😀 100%')
 
 
 if __name__ == '__main__':

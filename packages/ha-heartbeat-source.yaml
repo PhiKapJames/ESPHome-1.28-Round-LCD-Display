@@ -1,6 +1,6 @@
 # Optional HA liveness heartbeat. Include only when ha_heartbeat_entity is set
-# in the private device YAML. Any received state restarts the timeout; a
-# transition to ON after a gap also starts a new source generation so cached
+# in the private device YAML. Any received state restarts the timeout and
+# proves liveness; a gap starts a new source generation exactly once so cached
 # values are not treated as current until their entities report again.
 
 esphome:
@@ -22,9 +22,11 @@ binary_sensor:
     then:
     - lambda: |-
         id(ha_availability_changed) = false;
-        if (x && !id(ha_source_connected)) {
+        if (!id(ha_source_connected)) {
           id(ha_source_connected) = true;
-          id(ha_source_generation)++;
+          if (!id(ha_source_gap_pending))
+            id(ha_source_generation)++;
+          id(ha_source_gap_pending) = false;
           id(ha_availability_changed) = true;
         }
     - script.execute:
