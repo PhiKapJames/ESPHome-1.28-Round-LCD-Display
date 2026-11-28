@@ -17,6 +17,8 @@ minion-sites/
 # ESPHome builds, caches, compile bundles, and logs can contain credentials.
 .esphome/
 **/.esphome/
+# ESPHome rewrites this helper in fixture directories after config/compile runs.
+/tests/.gitignore
 .pio/
 **/.pio/
 build/
