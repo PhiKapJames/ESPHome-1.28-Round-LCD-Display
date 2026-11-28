@@ -1,13 +1,15 @@
-# Host-side C++ behavior harness (scaffold)
+# Host-side C++ behavior harness
 
 Compiles and runs **real** C++ lambda bodies taken from this project's expanded
 ESPHome YAML, on the host, without reimplementing any behavior in Python.
 
 ## Files
 
-- `cpp_harness.py` — reusable scaffold.
+- `cpp_harness.py` — reusable harness.
 - `fixtures/trivial-lambda.yaml` — synthetic fixture (not a device config).
 - `test_cpp_harness.py` — stdlib `unittest` self-test.
+- `test_five_fixes.py` — executable regressions for the five reliability fixes.
+- `test_review_fixes.py` — executable regressions for reviewer follow-ups.
 
 ## Run
 
@@ -65,5 +67,5 @@ values only.
   absent, so a lambda that compiles here is not proof it compiles in ESPHome.
 - Marker-based lookup returns the first matching string; prefer the
   `script_id`/`step_index` path when the config has several similar lambdas.
-- This scaffold does not replace `esphome config`, `esphome compile`, the
+- This harness does not replace `esphome config`, `esphome compile`, the
   offline structural checks, or physical-device validation.

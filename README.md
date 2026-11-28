@@ -335,9 +335,9 @@ This repository contains shared source and synthetic examples only. It does not
 contain a particular installation's device YAML, real entity mappings, camera
 origin, Wi-Fi credentials, or API/OTA secrets. Keep those in local ESPHome files.
 
-Version 0.7.3 is validated by the repository's synthetic ESPHome CI matrix but
-is not, by itself, a claim that every hardware/profile combination has been
-physically validated. Check the Actions results for the exact commit
+The current source version is validated by the repository's synthetic ESPHome
+CI matrix but is not, by itself, a claim that every hardware/profile combination
+has been physically validated. Check the Actions results for the exact commit
 before deploying. No release tag is implied by the project version. A deployed
 remote package may use a tested full commit SHA, avoiding an assumed tag or a
 moving `main` branch. Later tested versions can be tagged through normal GitHub
