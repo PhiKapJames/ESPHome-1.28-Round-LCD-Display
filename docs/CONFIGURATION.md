@@ -66,13 +66,54 @@ layer can enrich individual faces without changing the base selector.
 An unknown value displays a visible `CLOCK STYLE / UNKNOWN` diagnostic on the
 device so configuration mistakes are obvious.
 
+## Home Assistant data availability
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `ha_heartbeat_entity` | `''` | Optional private `binary_sensor.*` that HA updates periodically. Leave empty when no suitable entity exists. |
+| `ha_heartbeat_timeout_ms` | `'30000'` | Strict integer milliseconds (1..2147483647) without a heartbeat state after which HA data is treated as stale. |
+
+Numeric pages, battery pages, and weather clock fields carry the HA source
+generation with each received value. `unavailable`/`unknown` text, non-finite
+numbers, empty strings, and values from an older generation render as
+placeholders. Effective availability requires a qualified authenticated HA
+transport connection and, when `ha_heartbeat_entity` is set, fresh heartbeat
+confirmation. Overlapping qualified connections are counted individually; only
+the final qualified disconnect advances the generation once. A heartbeat lapse
+hides values without changing the generation, and a qualified login alone does
+not clear that lapse. Only an accepted heartbeat confirms liveness, including a
+same-value replay that a binary sensor may deduplicate. The timeout is armed at
+boot before the first heartbeat, so a device starting before HA's first
+heartbeat can briefly show placeholders. When heartbeat tracking is enabled, a
+transport gap also requires a fresh heartbeat after reconnect. Log-only clients
+can neither invalidate nor restore HA data. Availability transitions redraw
+through the normal profiled path only: display OFF and camera alert ownership
+are still respected. `api.connected` alone is not used as proof that HA data is
+current. The weather condition is the parent gate: an unavailable condition
+hides metrics while preserving otherwise valid same-session attribute
+generations, so a stale attribute never appears current.
+
+Public text substitutions that appear inside generated C++ strings—page labels
+and suffixes, `clock_face_style`, camera labels and entities, and `ha_base_url`—are emitted
+as UTF-8 byte arrays. Quotes, backslashes, apostrophes, astral-plane Unicode
+such as emoji, percent signs, and escaped control characters such as tab remain a
+single valid C++ string literal; do not add your own C++ escaping. U+0000 is the
+one exception: a generated C++ `static_assert` rejects it at compile time with
+a field-specific message because the value crosses C-string interfaces.
+Byte-preserving binary strings are not supported.
+
 ## Rotation page templates
 
 Version 0.5.0 removes the six-page limit from the rotation engine. The display
 maintains an ordered registry populated by page-template instances at boot.
 Each template has a unique `page_id`, integer `page_order`, and
-`page_duration_ms`. Every normal rotation page also exposes a Home Assistant
-configuration switch named **Screen · <page label>**. Turning that switch OFF
+`page_duration_ms`. All normal-page, clock interstitial, and camera duration
+settings, including the migrated native delays/timeouts, must be strict integer
+milliseconds within their documented ranges; negative, zero where invalid,
+overflowing, scheduler-sentinel, or non-integer-literal values fail at compile
+time. Every normal
+rotation page also exposes a Home Assistant configuration switch named
+**Screen · <page label>**. Turning that switch OFF
 removes the page from rotation; turning it back ON makes it eligible again.
 The clock is still inserted automatically after every enabled normal content
 page.
@@ -270,37 +311,72 @@ Shared engine substitutions:
 | `ha_base_url` | `http://homeassistant.local:8123` | HA origin reachable by the device; same HA that supplies camera attributes. |
 | `camera_image_width` | `'200'` | Maximum decoded source width. |
 | `camera_image_height` | `'112'` | Maximum decoded source height; the renderer center-crops to fill 240×240. |
-| `camera_hold_time` | `15s` | Fixed display time for a successful **manual** snapshot request. |
-| `camera_min_hold_time` | `7s` | Minimum display time for a successful automatic person/vehicle alert. |
-| `camera_clear_delay` | `2s` | After the minimum, all enabled detectors for that camera must remain continuously OFF for this long before rotation resumes. |
+| `camera_hold_time_ms` | `'15000'` | Fixed display time in strict integer milliseconds for a successful **manual** snapshot request; `0` releases immediately. |
+| `camera_min_hold_ms` | `'7000'` | Minimum display time for a successful automatic person/vehicle alert. |
+| `camera_clear_delay_ms` | `'2000'` | After the minimum, all enabled detectors for that camera must remain continuously OFF for this many strict integer milliseconds before rotation resumes; `0` clears immediately. |
 | `camera_max_hold_ms` | `'30000'` | Hard maximum for a successful automatic alert's hold/follow phase, measured from the first successful image. `0` disables the hard cap. A camera-source file entry can override this value for that source. |
-| `camera_refresh_interval_ms` | `'0'` | Optional alert-image refresh interval in milliseconds; `0` keeps the established single-snapshot behavior. A value such as `'1000'` requests a new still about once per second, never overlapping downloads. |
-| `camera_download_timeout` | `20s` | Whole-download cooperative backstop. |
-| `camera_error_hold_time` | `4s` | Failure-screen duration. |
+| `camera_refresh_interval_ms` | `'0'` | Optional alert-image refresh interval in strict integer milliseconds; `0` keeps the established single-snapshot behavior. A value such as `'1000'` requests a new still about once per second, never overlapping downloads or running past the hard maximum. |
+| `camera_download_timeout_ms` | `'20000'` | Whole-download cooperative backstop in strict integer milliseconds; must be at least 1. |
+| `camera_error_hold_time_ms` | `'4000'` | Failure-screen duration in strict integer milliseconds; `0` releases immediately. |
 | `camera_queue_expire_ms` | `'60000'` | Drop stale automatic requests that waited this long. |
 | `camera_queue_max_runs` | `'20'` | Maximum active+queued alert operations; this limits backlog, **not camera count**. |
 | `camera_min_free_heap` | `'100000'` | Preflight free-heap threshold. |
 | `camera_min_largest_block` | `'60000'` | Preflight largest-contiguous-block threshold. |
 
+Every guarded `*_ms` substitution above, including per-source
+`camera_cooldown_ms`, is a strict integer literal in `0..2147483647`.
+`camera_min_hold_ms`, `camera_queue_expire_ms`, `camera_download_timeout_ms`,
+and `ha_heartbeat_timeout_ms` must be at least 1; `0` is valid only where the
+table above documents an immediate release or disabled behavior. Values that
+would wrap ESPHome's 32-bit scheduler time fail at compile time. The five
+migrated native delays/timeouts emit bounded `uint32_t` values through
+`!lambda`, so they can never become the scheduler's no-run sentinel.
+
 When `camera_refresh_interval_ms` is greater than zero, the alert renderer uses
 a ping-pong pair of image slots. The last successfully decoded frame remains on
 screen while the inactive slot downloads the next JPEG. A failed or timed-out
-refresh keeps the last good frame visible.
+refresh keeps the last good frame visible. When a hard maximum is configured,
+the cap is rechecked before every refresh delay, the final delay is shortened
+to the remaining time, and a frame that finishes after the cap is discarded
+instead of promoted.
+
+Known follow-up: periodic refresh still reuses the snapshot URL captured when
+the alert began. If Home Assistant rotates that URL's token mid-alert, refresh
+can keep failing until the next alert. A safe fix needs a keyed snapshot-URL
+getter with origin/path/token checks and token-free logs; it is deliberately out
+of scope for 0.10.0 and is not fixed here.
 
 Automatic person/vehicle alerts are detector-driven. They remain visible for at
-least `camera_min_hold_time`, continue while any enabled detector for that
+least `camera_min_hold_ms`, continue while any enabled detector for that
 camera is ON, then require every enabled detector to remain continuously OFF for
-`camera_clear_delay`. If a detector turns back ON during the clear delay, that
-delay is cancelled and restarts after the next clear transition.
+`camera_clear_delay_ms`. If a detector turns back ON during the clear delay, that
+delay is cancelled and restarts after the next clear transition. Detector state
+is read again when a queued request starts: a completely clear request is
+dropped, while a detector that cleared and retriggered supplies a fresh mask.
+A detector already ON at boot is included in that live mask but does not itself
+open an alert. The raw HA text state is authoritative for new triggers, so an ON
+after an `unknown`/`unavailable` gap is not lost when the binary-sensor boolean
+edge arrives first. `unknown`/`unavailable` does not count as OFF for a capped
+active alert: its hold follows the last valid ON/OFF state. With no hard cap,
+an unhealthy detector on the active camera is treated as clear so the alert
+still ends after `camera_clear_delay_ms`. The minimum hold and the detector-clear
+delay overlap: with no positive hard cap both must be satisfied, while a
+positive cap wins as soon as it expires. An HA source loss starts the clear
+path for an uncapped alert; a capped alert keeps its last valid detector state.
+After a reconnect, a detector that stays ON without a replayed valid state is
+treated as unhealthy; a fresh valid state is required before a new automatic
+request is admitted.
 
 A successful automatic alert is also bounded by `camera_max_hold_ms`, measured
 from the first successfully decoded image. The default is 30 seconds. The hard
 maximum wins even if a detector is still ON or the clear-delay tail has not
-completed. Set it to `0` to disable the cap. A camera can override the shared
-value by supplying `camera_max_hold_ms` in that camera-source entry's `vars`.
+completed, and its elapsed-time arithmetic is safe across `millis()` rollover.
+Set it to `0` to disable the cap, in which case an unavailable detector clears
+the hold instead of keeping it open. A camera can override the shared value by
+supplying `camera_max_hold_ms` in that camera-source entry's `vars`.
 
 Manual snapshot requests do not follow detector state and retain the fixed
-`camera_hold_time`. The display-off gate still cancels either kind of alert
+`camera_hold_time_ms`. The display-off gate still cancels either kind of alert
 immediately.
 
 Each `packages/camera-source.yaml` instance requires these variables:
@@ -328,9 +404,11 @@ source sets both trigger flags false but still gets its snapshot button.
 Every source exposes its own **Camera Alert · <SOURCE>** switch, so automatic alerts are
 enabled or disabled independently per camera. Turning that switch OFF also drops
 automatic requests still waiting in the queue: the switch is re-checked when a
-queued request's execution starts, not only when it was submitted. Manual snapshot buttons bypass
-that source's automatic-alert switch and cooldown, but retain the readiness/RAM
-safeguards.
+queued request's execution starts, not only when it was submitted. That
+execution also rechecks the originating source's cooldown, so one source's
+recent alert cannot suppress a different source waiting in the queue. Manual
+snapshot buttons bypass that source's automatic-alert switch and cooldown, but
+retain the readiness/RAM safeguards.
 
 The user-facing diagnostic is **Last Camera Alert**. It remains short, for
 example `FRONT: Person` or `DRIVEWAY: Vehicle`. Manual snapshots do not

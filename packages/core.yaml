@@ -1,4 +1,7 @@
 # Shared scheduler, display bus, backlight, heap diagnostics, and dynamic page registry.
+packages:
+  ha_availability: !include
+    file: ha-availability.yaml
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
@@ -19,7 +22,7 @@ esphome:
         - script.execute: display_rotation
   project:
     name: phikapjames.round-minions
-    version: 0.9.0
+    version: 0.10.0
 
 logger:
   level: INFO
@@ -357,7 +360,13 @@ script:
               id(active_rotation_position) = -1;
               id(normal_is_clock) = true;
               id(normal_page) = id(page_clock);
-              id(normal_remaining_ms) = ${clock_page_duration_ms};
+              static constexpr long long clock_duration_ms =
+                  ${ (clock_page_duration_ms | int) if ((clock_page_duration_ms | string) == ((clock_page_duration_ms | int) | string)) and (clock_page_duration_ms | int) >= 1 and (clock_page_duration_ms | int) <= 2147483647 else -1 };
+              static_assert(clock_duration_ms >= 1 &&
+                            clock_duration_ms <= 2147483647LL,
+                            "clock_page_duration_ms must be 1..2147483647");
+              id(normal_remaining_ms) =
+                  static_cast<uint32_t>(clock_duration_ms);
               id(main_display).show_page(id(page_clock));
             } else {
               if (id(rotation_content_index) >= count)
@@ -409,7 +418,13 @@ script:
 
               id(normal_is_clock) = true;
               id(normal_page) = id(page_clock);
-              id(normal_remaining_ms) = ${clock_page_duration_ms};
+              static constexpr long long clock_duration_ms =
+                  ${ (clock_page_duration_ms | int) if ((clock_page_duration_ms | string) == ((clock_page_duration_ms | int) | string)) and (clock_page_duration_ms | int) >= 1 and (clock_page_duration_ms | int) <= 2147483647 else -1 };
+              static_assert(clock_duration_ms >= 1 &&
+                            clock_duration_ms <= 2147483647LL,
+                            "clock_page_duration_ms must be 1..2147483647");
+              id(normal_remaining_ms) =
+                  static_cast<uint32_t>(clock_duration_ms);
               id(main_display).show_page(id(page_clock));
           - script.execute: profiled_display_update
           - script.wait: profiled_display_update

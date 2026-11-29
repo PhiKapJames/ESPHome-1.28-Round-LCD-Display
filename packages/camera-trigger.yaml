@@ -1,29 +1,113 @@
 # Optional detector contribution for one camera source.
+# Included once per enabled detector. Disabled detector types are not included,
+# so no callback ever references a missing sensor ID.
 binary_sensor:
 - platform: homeassistant
   id: camera_detector_${camera_id}_${trigger_code}
   entity_id: ${trigger_entity}
   internal: true
+  # Initial HA states must be learned but must not themselves open an alert.
   trigger_on_initial_state: false
   on_press:
     then:
-    - lambda: |-
-        id(camera_detection_mask_${camera_id}) |=
-            (1 << (${trigger_code} - 1));
     - script.execute:
         id: camera_detection_state
-        source_entity: "${camera_entity}"
-        detection_mask: !lambda return id(camera_detection_mask_${camera_id});
-    - script.execute:
-        id: camera_source_request_${camera_id}
-        trigger_code: ${trigger_code}
-        override_request: false
+        source_entity: ${camera_entity}
+        detection_mask: !lambda |-
+          return id(camera_current_detector_mask)(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
   on_release:
     then:
-    - lambda: |-
-        id(camera_detection_mask_${camera_id}) &=
-            ~(1 << (${trigger_code} - 1));
     - script.execute:
         id: camera_detection_state
-        source_entity: "${camera_entity}"
-        detection_mask: !lambda return id(camera_detection_mask_${camera_id});
+        source_entity: ${camera_entity}
+        detection_mask: !lambda |-
+          return id(camera_current_detector_mask)(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+
+text_sensor:
+- platform: homeassistant
+  id: camera_detector_raw_${camera_id}_${trigger_code}
+  entity_id: ${trigger_entity}
+  internal: true
+  on_value:
+    then:
+    - if:
+        condition:
+          lambda: |-
+            // Raw HA state is authoritative: the binary sensor can publish its
+            // boolean edge before this subscription delivers the new state.
+            // Keep the last valid on/off for hold; unavailable is not an OFF
+            // except for an uncapped automatic alert on this camera.
+            std::string state = x;
+            for (char &c : state)
+              if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+            const std::string previous = id(camera_detector_raw_prev_${camera_id}_${trigger_code});
+            const bool on = state == "on";
+            const bool valid = on || state == "off";
+            if (valid) {
+              id(camera_detector_state_${camera_id}_${trigger_code}) = on;
+              id(camera_detector_healthy_${camera_id}_${trigger_code}) = true;
+              id(camera_detector_generation_${camera_id}_${trigger_code}) =
+                  id(ha_source_generation);
+            }
+            // Health is separate from the last valid bit: capped alerts keep
+            // that bit, while uncapped alerts cannot outlive a silent detector.
+            else {
+              id(camera_detector_healthy_${camera_id}_${trigger_code}) = false;
+            }
+            // With no hard cap, an unhealthy detector must still end an active
+            // alert; keeping the last valid ON would otherwise hold forever.
+            if (!valid && id(camera_alert_active) &&
+                     !id(camera_alert_is_override) &&
+                     id(camera_active_max_hold_ms) == 0 &&
+                     id(camera_active_entity) == ([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })())
+              id(camera_detector_state_${camera_id}_${trigger_code}) = false;
+            id(camera_detector_raw_prev_${camera_id}_${trigger_code}) = state;
+            return on && !previous.empty() && previous != "on";
+        then:
+        - script.execute:
+            id: camera_source_request_${camera_id}
+            trigger_code: ${trigger_code}
+            override_request: false
+    - script.execute:
+        id: camera_detection_state
+        source_entity: ${camera_entity}
+        detection_mask: !lambda |-
+          return id(camera_current_detector_mask)(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+
+globals:
+- id: camera_detector_state_${camera_id}_${trigger_code}
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: camera_detector_raw_prev_${camera_id}_${trigger_code}
+  type: std::string
+  restore_value: false
+  initial_value: '""'
+- id: camera_detector_healthy_${camera_id}_${trigger_code}
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: camera_detector_generation_${camera_id}_${trigger_code}
+  type: int
+  restore_value: false
+  initial_value: '-1'
+
+esphome:
+  on_boot:
+  - priority: -50
+    then:
+    - lambda: |-
+        // Register a live state reader instead of publishing press/release
+        // values into the queue. This also covers a detector already ON at
+        // boot, whose initial raw callback is intentionally suppressed.
+        id(camera_detector_source_entities).push_back(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+        id(camera_detector_state_callbacks).push_back([](){
+          return id(camera_detector_state_${camera_id}_${trigger_code})
+                     ? (1 << (${trigger_code} - 1)) : 0;
+        });
+        id(camera_detector_health_callbacks).push_back([](){
+          return id(camera_detector_healthy_${camera_id}_${trigger_code}) &&
+                 id(camera_detector_generation_${camera_id}_${trigger_code}) ==
+                     id(ha_source_generation) &&
+                 id(ha_source_connected);
+        });

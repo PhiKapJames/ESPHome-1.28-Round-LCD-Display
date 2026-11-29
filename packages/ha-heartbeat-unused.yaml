@@ -1,0 +1,5 @@
+# Used when no private heartbeat entity is set. HA liveness comes from the
+# qualified client lifecycle in packages/ha-availability.yaml; no extra API
+# hooks are needed here.
+
+substitutions: {}

@@ -37,17 +37,19 @@ esphome:
         // Register with the shared alert engine so a queued request can
         // re-read this source's enable switch when its execution starts.
         // The key must match the source_entity passed to camera_alert.
-        id(camera_alert_source_entities).push_back("${camera_entity}");
+        id(camera_alert_source_entities).push_back(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
         id(camera_alert_enabled_callbacks).push_back(
             [](){ return id(camera_alerts_enabled_${camera_id}).state; });
+        id(camera_source_cooldown_callbacks).push_back(
+            [](){ id(camera_last_auto_${camera_id}) = millis(); });
+        id(camera_source_last_auto_callbacks).push_back(
+            [](){ return id(camera_last_auto_${camera_id}); });
+        id(camera_source_cooldown_ms_callbacks).push_back(
+            [](){ return static_cast<int32_t>(${ (camera_cooldown_ms | int) if ((camera_cooldown_ms | string) == ((camera_cooldown_ms | int) | string)) and (camera_cooldown_ms | int) >= 0 and (camera_cooldown_ms | int) <= 2147483647 else -1 }); });
 
 globals:
 - id: camera_last_auto_${camera_id}
   type: uint32_t
-  restore_value: false
-  initial_value: '0'
-- id: camera_detection_mask_${camera_id}
-  type: int
   restore_value: false
   initial_value: '0'
 
@@ -61,27 +63,63 @@ script:
   - if:
       condition:
         lambda: |-
+          const std::string source_key =
+              ([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
+          auto clear_pending = [&]() {
+            if (override_request)
+              return;
+            for (size_t i = 0;
+                 i < id(camera_pending_auto_sources).size(); i++) {
+              if (id(camera_pending_auto_sources)[i] == source_key) {
+                id(camera_pending_auto_sources).erase(
+                    id(camera_pending_auto_sources).begin() + i);
+                return;
+              }
+            }
+          };
+
+          // A later event must not erase the marker of an entry that is
+          // already queued for this source: that entry still owns the marker
+          // until it starts evaluating or is rejected/cancelled.
+          if (!override_request) {
+            for (const auto &pending : id(camera_pending_auto_sources))
+              if (pending == source_key)
+                return false;
+          }
+
           if (!id(display_initialized) ||
-              !id(lcd_backlight_switch).state)
+              !id(lcd_backlight_switch).state) {
+            clear_pending();
             return false;
+          }
 
           if (!override_request &&
-              !id(camera_alerts_enabled_${camera_id}).state)
+              !id(camera_alerts_enabled_${camera_id}).state) {
+            clear_pending();
             return false;
+          }
 
           // Detector state changes for the camera already on screen are
           // handled by camera_detection_state; do not queue a duplicate alert.
           if (!override_request &&
               id(camera_alert_active) &&
-              id(camera_active_entity) == "${camera_entity}")
+              id(camera_active_entity) == source_key) {
+            clear_pending();
             return false;
+          }
 
           if (!override_request) {
+            static_assert(${ (camera_cooldown_ms | int) if ((camera_cooldown_ms | string) == ((camera_cooldown_ms | int) | string)) and (camera_cooldown_ms | int) >= 0 and (camera_cooldown_ms | int) <= 2147483647 else -1 } >= 0 &&
+                          ${ (camera_cooldown_ms | int) if ((camera_cooldown_ms | string) == ((camera_cooldown_ms | int) | string)) and (camera_cooldown_ms | int) >= 0 and (camera_cooldown_ms | int) <= 2147483647 else -1 } <= 2147483647,
+                          "camera_cooldown_ms must be 0..2147483647");
             const uint32_t now_ms = millis();
             const uint32_t last_ms = id(camera_last_auto_${camera_id});
             if (last_ms != 0 &&
-                (uint32_t) (now_ms - last_ms) < ${camera_cooldown_ms})
+                (uint32_t) (now_ms - last_ms) < ${ (camera_cooldown_ms | int) if ((camera_cooldown_ms | string) == ((camera_cooldown_ms | int) | string)) and (camera_cooldown_ms | int) >= 0 and (camera_cooldown_ms | int) <= 2147483647 else -1 }) {
+              clear_pending();
               return false;
+            }
+            id(camera_pending_auto_sources).push_back(source_key);
           }
           return true;
       then:
@@ -96,25 +134,61 @@ script:
           timeout: 3s
 
       - lambda: |-
-          if (!override_request)
-            id(camera_last_auto_${camera_id}) = millis();
-
-      - script.execute:
-          id: camera_alert
-          source_entity: "${camera_entity}"
-          source_label: "${camera_source_label}"
-          status_label: "${camera_status_label}"
-          picture_path: !lambda |-
-            if (!id(camera_picture_path_${camera_id}).has_state())
-              return std::string();
-            return id(camera_picture_path_${camera_id}).state;
-          trigger_code: !lambda return trigger_code;
-          override_request: !lambda return override_request;
-          detection_mask: !lambda |-
-            return override_request ? 0 : id(camera_detection_mask_${camera_id});
-          max_hold_ms: !lambda |-
-            return static_cast<int32_t>(${camera_max_hold_ms});
-          requested_ms: !lambda return static_cast<int32_t>(millis());
+          // Queued-script execution cannot report admission failure. Track the
+          // shared capacity here so a rejected request cannot strand a pending
+          // source or consume a queue slot that another camera needs.
+          static_assert(${ (camera_queue_max_runs | int) if ((camera_queue_max_runs | string) == ((camera_queue_max_runs | int) | string)) and (camera_queue_max_runs | int) >= 1 and (camera_queue_max_runs | int) <= 2147483647 else -1 } >= 1 &&
+                        ${ (camera_queue_max_runs | int) if ((camera_queue_max_runs | string) == ((camera_queue_max_runs | int) | string)) and (camera_queue_max_runs | int) >= 1 and (camera_queue_max_runs | int) <= 2147483647 else -1 } <= 2147483647,
+                        "camera_queue_max_runs must be 1..2147483647");
+          const std::string source_key =
+              ([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
+          auto clear_pending = [&]() {
+            if (override_request)
+              return;
+            for (size_t i = 0;
+                 i < id(camera_pending_auto_sources).size(); i++) {
+              if (id(camera_pending_auto_sources)[i] == source_key) {
+                id(camera_pending_auto_sources).erase(
+                    id(camera_pending_auto_sources).begin() + i);
+                return;
+              }
+            }
+          };
+          if (!id(camera_picture_path_${camera_id}).has_state() ||
+              id(camera_picture_path_${camera_id}).state.empty() ||
+              id(camera_picture_path_${camera_id}).state == "unknown" ||
+              id(camera_picture_path_${camera_id}).state == "unavailable") {
+            clear_pending();
+            return;
+          }
+          // outstanding counts entries still waiting to start, not the active
+          // one: camera_alert decrements it when an instance begins evaluating.
+          // Mirror ESPHome 2026.11 QueueingScript::execute exactly: a busy
+          // script reserves a run slot even between two runs, and rejects when
+          // waiting + 1 reaches max_runs. A running alert is no longer a
+          // reason to drop other cameras or manual snapshots; those belong in
+          // the native queue.
+          if ((id(camera_alert).is_running() ||
+               id(camera_alert_outstanding) > 0) &&
+              id(camera_alert_outstanding) + 1 >= ${camera_queue_max_runs}) {
+            clear_pending();
+            return;
+          }
+          id(camera_alert_outstanding)++;
+          id(camera_alert).execute(
+              source_key,
+              ([]() -> const char * { static_assert(${'false' if '\x00' in (camera_source_label | string) else 'true'}, "camera_source_label must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_source_label.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })(),
+              ([]() -> const char * { static_assert(${'false' if '\x00' in (camera_status_label | string) else 'true'}, "camera_status_label must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_status_label.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })(),
+              id(camera_picture_path_${camera_id}).state,
+              trigger_code,
+              override_request,
+              ([]() -> int32_t {
+                static_assert(${ (camera_max_hold_ms | int) if ((camera_max_hold_ms | string) == ((camera_max_hold_ms | int) | string)) and (camera_max_hold_ms | int) >= 0 and (camera_max_hold_ms | int) <= 2147483647 else -1 } >= 0 &&
+                              ${ (camera_max_hold_ms | int) if ((camera_max_hold_ms | string) == ((camera_max_hold_ms | int) | string)) and (camera_max_hold_ms | int) >= 0 and (camera_max_hold_ms | int) <= 2147483647 else -1 } <= 2147483647,
+                              "camera_max_hold_ms must be 0..2147483647");
+                return static_cast<int32_t>(${ (camera_max_hold_ms | int) if ((camera_max_hold_ms | string) == ((camera_max_hold_ms | int) | string)) and (camera_max_hold_ms | int) >= 0 and (camera_max_hold_ms | int) <= 2147483647 else -1 });
+              })(),
+              static_cast<int32_t>(millis()));
 
 switch:
 - platform: template

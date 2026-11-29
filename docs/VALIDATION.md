@@ -7,7 +7,11 @@ The repository uses three complementary validation layers:
    renderer, camera-routing, display-profiler, backlight-gating, and regression
    checks.
 3. `.github/workflows/validate.yaml` runs the real ESPHome toolchain on every
-   pull request and push to `main`.
+   pull request and push to `main`. A `shared-checks` job runs the offline
+   checks; the 14-profile `build` matrix and `preview` job both depend on it.
+   Branch protection must require **`shared-checks` itself**, not only the
+   downstream jobs: if only those jobs are required, a skipped `shared-checks`
+   does not block the merge even when its checks never ran.
 
 The Actions matrix currently covers these 14 synthetic configurations:
 
@@ -31,11 +35,14 @@ The `*-example*` fixtures are local mirrors of the public `examples/` files;
 drift from its mirror, so the documented copy-paste configurations always keep
 compiling against the current template interfaces.
 
-Every matrix job runs both `esphome config` and `esphome compile` using
-`ghcr.io/esphome/esphome:2026.11.0`. The config step additionally fails if
+The shared job runs the offline checks and behavioral suite once. Every
+`build` matrix job then runs `esphome config` and `esphome compile` using
+`ghcr.io/esphome/esphome:2026.11.0`; the separate `preview` job compiles the
+weather-station preview. The config step additionally fails if
 ESPHome emits `Could not resolve substitution variable`, because that warning can
 otherwise coexist with a successful firmware build. The synthetic fixtures
-contain no deployment secrets and are never installed by CI.
+contain no deployment secrets and are never installed by CI. The preview compile
+catches drift in the host clock preview's shared HA helper IDs.
 
 The offline Python checks are intentionally **not** described as a compiler and
 do not replace ESPHome validation. Likewise, this document does not claim that
@@ -52,6 +59,19 @@ To run the repository's offline checks locally:
 ```sh
 python3 scripts/check_public.py
 python3 scripts/check_project.py
+```
+
+The behavioral suite extracts the real C++ lambda bodies from expanded project
+configs and compiles/runs them on the host with explicit stubs. It covers live
+camera detector state, automatic maximum-hold precedence and rollover, numeric
+duration guards, HA availability generations, per-source cooldown, hard-cap
+refresh budgeting, detector health and HA-gap cleanup, same-value heartbeat
+replay, host-preview helper dependencies, stale weather attributes, and safe
+C++ string encoding. It is not an ESPHome runtime and does not replace config
+validation or compile:
+
+```sh
+python3 -m unittest discover -s tests/behavior -p 'test_*.py' -v
 ```
 
 To run the same real ESPHome toolchain used by CI, from the repository root:
@@ -81,10 +101,14 @@ A first physical migration should verify that identity and Home Assistant
 controls are unchanged, configured pages retain their geometry, the
 `round_minion.display` profiler reports the expected normal-page labels,
 person/vehicle detection and manual snapshot overrides behave as intended,
-automatic alerts honor minimum/clear/max-hold behavior, failure paths return to
-the playlist, display suspension resumes cleanly, and RAM recovers after
-repeated camera alerts. Test an S3 separately before applying the S3 profile to
-additional devices.
+queued alerts re-check live detector state, automatic alerts honor minimum/clear/max-hold
+behavior, failure paths return to the playlist, display suspension resumes
+cleanly, and RAM recovers after repeated camera alerts. If a heartbeat entity
+is configured, disconnect it and confirm unavailable values show placeholders
+without turning the backlight OFF or drawing over a camera alert, then confirm
+the display refreshes after HA returns. Check any custom labels/suffixes with
+quotes or non-ASCII text. Test an S3 separately before applying the S3 profile
+to additional devices.
 
 
 ## Clock face preview renders

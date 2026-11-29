@@ -5,7 +5,7 @@ Home Assistant. Keep shared display code here; keep actual device names,
 entity mappings, Home Assistant origins, Wi-Fi credentials, and API/OTA
 credentials in local ESPHome configuration files.
 
-**Version: 0.9.0 — a seven-face clock lineup with a live-weather modern_dashboard, a rebuilt weather_station, and a raised 2026.11.0 toolchain floor.** GitHub Actions validates and
+**Version: 0.10.0 — five reliability fixes for camera detector state, alert timing, duration guards, Home Assistant availability, and safe text substitutions, plus review hardening for per-source cooldowns, alert refresh, strict durations, and Unicode-safe literals.** GitHub Actions validates and
 compiles the synthetic ESPHome profile matrix for repository changes. Validate
 your private device configuration and test one physical device before broad
 rollout. See [validation](docs/VALIDATION.md).
@@ -289,16 +289,27 @@ rotating token. Set `ha_base_url` to the same Home Assistant instance importing
 that attribute. By default each accepted trigger requests one still. Setting
 `camera_refresh_interval_ms` above zero requests successive stills serially
 during the alert window. Automatic detector alerts show for at least
-`camera_min_hold_time`, continue while any enabled person/vehicle detector for
+`camera_min_hold_ms`, continue while any enabled person/vehicle detector for
 that camera remains active, and normally end after all enabled detectors stay
-clear for `camera_clear_delay`. The shared `camera_max_hold_ms` (30 seconds by
-default) provides a hard bound and may be overridden in an individual
-camera-source entry. Manual snapshot buttons continue to use the fixed
-`camera_hold_time`. This is still not a live stream and a still is not
+clear for `camera_clear_delay_ms`. Detector state is re-read when a queued alert
+starts, so a detector that cleared while waiting cannot hold the alert open.
+The shared `camera_max_hold_ms` (30 seconds by default) provides a hard bound
+that wins over both the minimum and clear delay; it may be overridden in an
+individual camera-source entry. Manual snapshot buttons continue to use the
+fixed `camera_hold_time_ms`. This is still not a live stream and a still is not
 necessarily the exact frame that caused detection. Only the expected camera
 proxy path and configured origin are accepted. Token-bearing URLs are not logged
 by the project's own logs, and potentially URL-bearing component logs are muted.
 Do not enable verbose logging and publish it without redaction.
+
+Home Assistant values are shown as placeholders when they report
+`unavailable`/`unknown`, arrive as a non-finite number, or come from an old HA
+source generation. An optional private heartbeat entity lets the device detect
+a disconnected HA source and redraw once when HA returns; see
+[configuration reference](docs/CONFIGURATION.md#home-assistant-data-availability).
+Public text substitutions used inside generated C++ strings are encoded with
+Jinja `tojson`, so quotes, backslashes, apostrophes, Unicode, percent signs, and
+escaped control characters are safe.
 
 An HTTP origin means unencrypted image traffic on the LAN. HTTPS requires a
 trusted certificate; `verify_ssl: true` is preserved. No administrator token or
@@ -324,9 +335,9 @@ This repository contains shared source and synthetic examples only. It does not
 contain a particular installation's device YAML, real entity mappings, camera
 origin, Wi-Fi credentials, or API/OTA secrets. Keep those in local ESPHome files.
 
-Version 0.7.3 is validated by the repository's synthetic ESPHome CI matrix but
-is not, by itself, a claim that every hardware/profile combination has been
-physically validated. Check the Actions results for the exact commit
+The current source version is validated by the repository's synthetic ESPHome
+CI matrix but is not, by itself, a claim that every hardware/profile combination
+has been physically validated. Check the Actions results for the exact commit
 before deploying. No release tag is implied by the project version. A deployed
 remote package may use a tested full commit SHA, avoiding an assumed tag or a
 moving `main` branch. Later tested versions can be tagged through normal GitHub

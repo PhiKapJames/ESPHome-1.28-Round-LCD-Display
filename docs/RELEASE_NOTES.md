@@ -1,11 +1,11 @@
 # Release notes and current source state
 
-The current source version is **0.9.0**. The `esphome.project.version` value
+The current source version is **0.10.0**. The `esphome.project.version` value
 describes the source/firmware behavior; it does not by itself imply that a
 matching GitHub release tag exists. For the complete version-by-version history,
 see the [changelog](../CHANGELOG.md).
 
-## Current 0.9.0 architecture
+## Current 0.10.0 architecture
 
 - ESPHome **2026.11.0 or newer** is required. CI is pinned to
   `ghcr.io/esphome/esphome:2026.11.0`.
@@ -61,6 +61,60 @@ see the [changelog](../CHANGELOG.md).
   discard the last good frame. ESPHome 2026.11 does decode JPEG as the response
   arrives, so the download buffer now only has to hold JPEG headers.
 
+## 0.10.0 reliability fixes
+
+- Camera detector state is registered by live readers and re-read when a queued
+  alert starts. A detector already ON at boot is represented in that mask but
+  does not open an alert by itself; a fully clear queue entry is dropped and
+  does not consume that source's cooldown. Queued requests also recheck the
+  originating source's own cooldown at execution time. Raw HA state drives new
+  triggers, so an ON after an availability gap is not lost to an earlier boolean
+  edge; `unknown`/`unavailable` does not end a capped active alert, but clears
+  the active camera's detector when the hard cap is disabled so an uncapped
+  alert still ends. Detector admission also requires a fresh, healthy HA epoch,
+  and an HA source loss ends an uncapped alert while a capped alert keeps its
+  last valid detector state.
+- The automatic alert maximum now wins over the minimum hold and detector-clear
+  delay, and its elapsed time is rollover-safe from the first accepted image.
+  Optional refresh stops at the hard cap, shortens its last delay to the
+  remaining time, and discards a frame that finishes after the cap. Manual
+  snapshots keep the fixed hold.
+- All configurable durations, including `camera_hold_time_ms`,
+  `camera_clear_delay_ms`, `camera_download_timeout_ms`,
+  `camera_error_hold_time_ms`, and `ha_heartbeat_timeout_ms`, must be strict
+  integer milliseconds validated in Jinja before narrowing to ESPHome's 32-bit
+  scheduler time. Zero is accepted only for settings that explicitly document
+  it; it either disables the feature or requests immediate release/clear. Other
+  guarded durations retain their documented positive minimum. Scheduler-sentinel,
+  fractional, and overflowing values are rejected. The five migrated native
+  fields emit bounded `uint32_t` values through `!lambda`.
+- Unavailable, unknown, non-finite, and stale HA values render as placeholders.
+  Effective availability requires qualified authenticated transport connections
+  and, when configured, fresh heartbeat confirmation. Overlapping qualified
+  connections are counted individually; only the final qualified disconnect
+  advances the generation once. A heartbeat lapse hides values without
+  advancing the generation, and only an accepted heartbeat—including a repeated
+  same-value state—restores liveness. Log-only clients do not invalidate or
+  restore data, and the heartbeat timeout is armed at boot. Weather condition
+  gates the display while preserving valid same-session attribute generations,
+  so stale values never look current. Availability redraws never change the
+  backlight or draw over a camera alert.
+- Public text substitutions embedded in C++ lambdas are emitted as UTF-8 byte
+  arrays, including quotes, backslashes, apostrophes, astral-plane Unicode such
+  as emoji, percent signs, and escaped control characters. U+0000 is rejected by
+  a generated C++ `static_assert` at compile time with a field-specific message.
+- Breaking syntax change: `camera_min_hold_time` became `camera_min_hold_ms`.
+  `camera_hold_time`, `camera_clear_delay`, `camera_download_timeout`,
+  `camera_error_hold_time`, and `ha_heartbeat_timeout` became
+  `camera_hold_time_ms`, `camera_clear_delay_ms`, `camera_download_timeout_ms`,
+  `camera_error_hold_time_ms`, and `ha_heartbeat_timeout_ms` with integer
+  millisecond literals.
+- Known pre-existing follow-up: periodic refresh reuses the token-bearing
+  snapshot URL captured at alert start. A safe fix needs a keyed getter with
+  origin/path/token checks and token-free logs; it is not included in 0.10.0.
+  Removing the remaining static `std::string` copies in the public text encoder
+  is an optional cleanup deferred past 0.10.0.
+
 ## Hardware profiles
 
 - **ESP32-C3:** 160 MHz, 4 MB flash, no PSRAM, 8-bit color, 50% framebuffer.
@@ -75,11 +129,11 @@ configuration has not been confirmed.
 
 ## Validation state
 
-GitHub Actions validates and compiles 14 synthetic profiles across C3, C6, and
-S3, including local mirrors of every public example. Every matrix job runs the
-repository privacy/structure checks,
-`esphome config`, and a full `esphome compile`. The config step also rejects
-unresolved-substitution warnings.
+GitHub Actions runs repository privacy/structure checks and the behavioral
+regression suite once in `shared-checks`. The 14-profile firmware matrix and
+weather-station host preview depend on that job. Each firmware matrix job runs
+`esphome config` and a full `esphome compile`; configuration validation also
+rejects unresolved-substitution warnings.
 
 Synthetic CI proves source/configuration/toolchain compatibility. It does not
 replace validation of a private device YAML or physical-device testing. See
@@ -117,6 +171,11 @@ replace validation of a private device YAML or physical-device testing. See
   source's enable switch when the queued execution starts, added public-example
   mirror fixtures to the CI matrix, made the CI matrix/fixture/docs consistency
   check derived instead of a fixed count, and corrected stale documentation.
+- **0.8.0:** added the seven-face clock lineup and ESPHome 2026.9.1 support.
+- **0.9.0:** rebuilt the weather-station face and raised the toolchain floor to
+  ESPHome 2026.11.0.
+- **0.10.0:** applied the five reliability fixes summarized above and added
+  executable host-side lambda regressions to CI.
 
 ## Historical v0.1.0 migration note
 
@@ -130,4 +189,4 @@ synthetic CI plus privacy checks.
 That original release note described the repository as a **source migration
 candidate** and explicitly did not claim that offline checks proved an ESPHome
 compile or physical-device pass. Those statements remain historically accurate,
-but they no longer describe the current 0.7.3 feature set or CI coverage.
+but they no longer describe the current 0.10.0 feature set or CI coverage.

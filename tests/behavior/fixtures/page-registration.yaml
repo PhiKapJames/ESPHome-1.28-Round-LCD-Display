@@ -1,0 +1,10 @@
+# Synthetic fixture used only by the host-side behavior harness.
+# It includes the real reusable page template so the tested lambdas are the
+# ones shipped to remote package consumers.
+substitutions:
+  device_name: behavior_fixture
+  friendly_name: Behavior Fixture
+
+packages:
+  numeric_page: !include
+    file: ../../../packages/page-numeric.yaml

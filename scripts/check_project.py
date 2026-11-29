@@ -195,7 +195,7 @@ def test_configs():
     assert 'cosf(' not in battery_raw and 'sinf(' not in battery_raw
     assert 'cosf(' not in clock_raw and 'sinf(' not in clock_raw
     assert r'\\${' not in clock_raw, 'Escaped ESPHome substitution found in clock renderer'
-    assert '"${clock_face_style}"' in clock_raw
+    assert "clock_face_style.encode('utf-8')" in clock_raw
     for page_raw in (metric_raw, battery_raw):
         assert 'MAX_VISIBLE_DOTS = 9' in page_raw
         assert 'more_before' in page_raw and 'more_after' in page_raw
@@ -260,6 +260,9 @@ def test_configs():
     assert str(defaults['display_profile_warn_ms']) == '50'
 
     clock_source = (ROOT/'packages'/'clock-page.yaml').read_text(encoding='utf-8')
+    def utf8_bytes_literal(value):
+        return ('const unsigned char bytes[] = {' +
+                ', '.join(str(byte) for byte in (*value.encode('utf-8'), 0)) + '}')
     for style in supported_clock_styles:
         if style != 'original':
             assert f'if (clock_style == "{style}")' in clock_source
@@ -271,7 +274,7 @@ def test_configs():
         assert env['clock_face_style'] == style
         rendered_strings = list(all_strings(cfg))
         assert any(
-            f'clock_style = "{style}"' in value
+            utf8_bytes_literal(style) in value
             for value in rendered_strings
         ), f'Clock style override did not render: {style}'
         assert not any('\\${clock_face_style}' in value for value in rendered_strings)
@@ -280,7 +283,7 @@ def test_configs():
     default_cfg, default_env = expand_file(ROOT/'tests'/'esp32-c3-one-metric.yaml')
     assert default_env['clock_face_style'] == 'original'
     assert any(
-        'clock_style = "original"' in value
+        utf8_bytes_literal('original') in value
         for value in all_strings(default_cfg)
     )
     print('PASS all selectable clock styles, private overrides, and original default')
@@ -313,6 +316,10 @@ def test_configs():
     assert any(item.get('entity_id') == 'weather.example_home' and 'attribute' not in item
                for item in weather_text)
     print('PASS weather clock condition/temperature/humidity source wiring')
+    heartbeat_source_raw=(ROOT/'packages'/'ha-heartbeat-source.yaml').read_text(encoding='utf-8')
+    assert 'Arm the heartbeat timeout at boot' in heartbeat_source_raw
+    assert 'id(ha_heartbeat_timeout).execute();' in heartbeat_source_raw
+    assert 'trigger_on_initial_state: true' in heartbeat_source_raw
     # modern_dashboard's live complication subscribes too; faces without
     # weather must keep zero weather subscriptions.
     md_cfg, md_env = expand_file(ROOT/'tests'/'esp32-c3.yaml')
@@ -383,7 +390,8 @@ def test_configs():
         config,env=expand_file(ROOT/'tests'/f'{name}.yaml')
         if name == 'esp32-c3':
             assert env['clock_face_style'] == 'modern_dashboard'
-            assert any('clock_style = "modern_dashboard"' in text for text in all_strings(config))
+            assert any(utf8_bytes_literal('modern_dashboard') in text
+                       for text in all_strings(config))
         ids=definition_ids(config)
         assert len(ids)==len(set(ids)),f'Duplicate component IDs: {name}'
         strings=list(all_strings(config))
@@ -504,7 +512,6 @@ def test_configs():
         assert f'show_camera_snapshot_{source}' in multi_ids
         assert f'camera_source_request_{source}' in multi_ids
         assert f'camera_last_auto_{source}' in multi_ids
-        assert f'camera_detection_mask_{source}' in multi_ids
         assert f'camera_alerts_enabled_{source}' in multi_ids
     assert 'camera_detector_driveway_1' in multi_ids
     assert 'camera_detector_driveway_2' in multi_ids
@@ -514,6 +521,7 @@ def test_configs():
     assert 'camera_detector_backyard_2' not in multi_ids
     assert 'camera_detector_garage_1' not in multi_ids
     assert 'camera_detector_garage_2' not in multi_ids
+    assert 'camera_detector_state_callbacks' in multi_ids
     assert len([x for x in multi_ids if x.startswith('camera_picture_path_')]) == 6
 
     multi_strings=list(all_strings(multi))
@@ -532,8 +540,8 @@ def test_configs():
     assert 'id(display_suspend_callbacks).push_back' in camera_alert_raw
     assert 'Suspended: display off' in camera_alert_raw
     assert '!id(lcd_backlight_switch).state' in camera_alert_raw
-    assert 'camera_min_hold_time: 7s' in camera_alert_raw
-    assert 'camera_clear_delay: 2s' in camera_alert_raw
+    assert "camera_min_hold_ms: '7000'" in camera_alert_raw
+    assert "camera_clear_delay_ms: '2000'" in camera_alert_raw
     assert "camera_max_hold_ms: '30000'" in camera_alert_raw
     assert 'max_hold_ms: int' in camera_alert_raw
     assert 'Maximum alert hold reached' in camera_alert_raw
@@ -646,7 +654,8 @@ def test_configs():
     battery_source_raw=(ROOT/'packages'/'page-battery.yaml').read_text(encoding='utf-8')
     page_camera_source_raw=(ROOT/'packages'/'page-camera.yaml').read_text(encoding='utf-8')
     for page_source_raw in (numeric_source_raw, battery_source_raw, page_camera_source_raw):
-        assert 'id(rotation_labels).push_back("${page_label}")' in page_source_raw
+        assert 'id(rotation_labels).push_back(' in page_source_raw
+        assert "page_label.encode('utf-8')" in page_source_raw
         assert 'id(rotation_enabled_callbacks).push_back' in page_source_raw
         assert 'id: rotation_page_enabled_${page_id}' in page_source_raw
         assert 'name: "Screen · ${page_label}"' in page_source_raw
@@ -663,9 +672,15 @@ def test_configs():
     camera_source_raw=(ROOT/'packages'/'camera-source.yaml').read_text(encoding='utf-8')
     assert 'name: "Camera Alert · ${camera_source_label}"' in camera_source_raw
     assert '!id(lcd_backlight_switch).state' in camera_source_raw
-    assert 'camera_detection_mask_${camera_id}' in camera_source_raw
-    assert 'detection_mask: !lambda' in camera_source_raw
-    assert 'max_hold_ms: !lambda' in camera_source_raw
+    assert 'id: camera_alert' in camera_source_raw
+    assert 'id(camera_alert).execute(' in camera_source_raw
+    assert 'id(camera_alert_outstanding) + 1 >= ${camera_queue_max_runs}' in camera_source_raw
+    assert 'id(camera_pending_auto_sources)' in camera_source_raw
+    assert 'source_entity:' not in camera_source_raw
+    assert 'detection_mask: !lambda' not in camera_source_raw
+    assert 'id(camera_source_cooldown_callbacks).push_back' in camera_source_raw
+    assert camera_source_raw.count('id(camera_last_auto_${camera_id}) = millis();') == 1
+    assert 'camera_max_hold_ms must be' in camera_source_raw
     assert 'camera_max_hold_ms' in camera_source_raw
     assert 'do not queue a duplicate alert' in camera_source_raw
     assert '_person_trigger' not in camera_source_raw
@@ -687,15 +702,26 @@ def test_configs():
     )
     assert 'id(camera_alert_source_entities).push_back' in camera_source_raw
     assert 'id(camera_alert_enabled_callbacks).push_back' in camera_source_raw
+    assert 'id: camera_source_cooldown_callbacks' in camera_alert_raw
+    assert 'id(camera_source_cooldown_callbacks)[i]();' in camera_alert_raw
+    assert '    detection_mask: int\n    max_hold_ms: int' not in camera_alert_raw
 
     camera_trigger_raw=(ROOT/'packages'/'camera-trigger.yaml').read_text(encoding='utf-8')
     assert 'on_press:' in camera_trigger_raw
     assert 'on_release:' in camera_trigger_raw
     assert 'camera_detection_state' in camera_trigger_raw
-    assert '|=' in camera_trigger_raw and '&=' in camera_trigger_raw
+    assert 'id(camera_current_detector_mask)' in camera_trigger_raw
+    assert 'id: camera_source_request_${camera_id}' in camera_trigger_raw
+    assert 'id: camera_source_request_${camera_id}' not in camera_trigger_raw.split(
+        'text_sensor:', 1)[0], (
+        'binary detector edge must not enqueue a duplicate alert request'
+    )
+    assert 'trigger_on_initial_state: false' in camera_trigger_raw
+    assert 'source_entity: ${camera_entity}' in camera_trigger_raw
+    assert 'source_entity: ${ camera_entity | tojson }' not in camera_trigger_raw
     print('PASS dynamic rotation registry and empty-registry clock fallback')
     print('PASS LCD Backlight is the shared gate for rotation and camera requests')
-    print('PASS camera detector press/release events maintain per-source active masks')
+    print('PASS camera detector press/release events read live per-source active masks')
     print('PASS active-camera detector changes do not queue duplicate alerts')
 
     # Documentation consistency. Keep current-state docs tied to the actual

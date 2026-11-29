@@ -1,0 +1,184 @@
+# Shared Home Assistant data-availability state.
+#
+# Entity state alone cannot distinguish a disconnected HA source from a stale
+# cached reading: ESPHome does not clear sensor states when the API client
+# disappears. Two independent inputs are tracked here:
+#   * qualified, authenticated transport connections (a multiset: overlapping
+#     HA clients may advertise the same name and address);
+#   * heartbeat freshness, which only an accepted heartbeat can confirm.
+# Effective availability requires both. Only the final qualified disconnect
+# advances the session generation; a heartbeat gap affects freshness only.
+# Real entity mappings never belong in this public package.
+
+substitutions:
+  ha_heartbeat_entity: ''
+  ha_heartbeat_timeout_ms: '30000'
+  # HA reports its client name as "Home Assistant <version>". Matching the
+  # stable prefix avoids hard-coding a release. A private device may override
+  # this if it uses another authenticated HA client.
+  ha_client_info_prefix: 'Home Assistant'
+
+packages:
+  heartbeat_source: !include
+    file: ${ "ha-heartbeat-source.yaml" if ha_heartbeat_entity | string | length > 0 else "ha-heartbeat-unused.yaml" }
+
+api:
+  on_client_connected:
+    then:
+    # A lambda `return` would only leave that lambda; a real YAML condition is
+    # required so a log viewer cannot run the recovery action at all.
+    - if:
+        condition:
+          lambda: return id(ha_client_qualified)(client_info, client_address);
+        then:
+        - lambda: |-
+            // Count connections, not unique identities: two HA clients may
+            // report the same name and address while both are alive.
+            id(ha_qualified_clients).push_back(client_info + "\n" + client_address);
+        - script.execute: ha_source_recovered
+  on_client_disconnected:
+    then:
+    - lambda: |-
+        const std::string key = client_info + "\n" + client_address;
+        bool qualified_client_removed = false;
+        for (size_t i = 0; i < id(ha_qualified_clients).size(); i++) {
+          if (id(ha_qualified_clients)[i] == key) {
+            id(ha_qualified_clients).erase(
+                id(ha_qualified_clients).begin() + i);
+            qualified_client_removed = true;
+            break;
+          }
+        }
+        // Only the final qualified connection ends transport presence.
+        if (!qualified_client_removed || !id(ha_qualified_clients).empty())
+          return;
+        id(ha_source_connected) = false;
+        id(ha_source_generation)++;
+        id(ha_availability_changed) = true;
+        // A transport gap also needs a fresh heartbeat after reconnect.
+        if (id(ha_heartbeat_enabled))
+          id(ha_heartbeat_lapsed) = true;
+        for (auto &callback : id(ha_source_lost_callbacks))
+          callback();
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);
+
+globals:
+- id: ha_source_connected
+  type: bool
+  restore_value: false
+  initial_value: 'true'
+# Incremented only when the authenticated HA session actually changes. A
+# heartbeat lapse hides values without invalidating same-session readings.
+- id: ha_source_generation
+  type: int
+  restore_value: false
+  initial_value: '0'
+- id: ha_heartbeat_enabled
+  type: bool
+  restore_value: false
+  initial_value: '${"true" if ha_heartbeat_entity | string | length > 0 else "false"}'
+- id: ha_heartbeat_lapsed
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: ha_qualified_clients
+  type: std::vector<std::string>
+  restore_value: false
+  initial_value: 'std::vector<std::string>{}'
+- id: ha_client_qualified
+  type: std::function<bool(const std::string &, const std::string &)>
+  restore_value: false
+  initial_value: "[](const std::string &client_info, const std::string &client_address) -> bool { (void) client_address; static const std::string prefix = []() { static_assert(${'false' if '\x00' in (ha_client_info_prefix | string) else 'true'}, \"ha_client_info_prefix must not contain U+0000\"); static const unsigned char bytes[] = ${ ((ha_client_info_prefix.encode('utf-8') | list) + [0]) | tojson | replace('[', '\\x7b') | replace(']', '\\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return client_info.compare(0, prefix.size(), prefix) == 0; }"
+# Optional camera alerts register cleanup/reconciliation here; the shared
+# availability layer stays usable in profiles that have no camera package.
+- id: ha_source_lost_callbacks
+  type: std::vector<std::function<void()>>
+  restore_value: false
+  initial_value: 'std::vector<std::function<void()>>{}'
+- id: ha_source_recovered_callbacks
+  type: std::vector<std::function<void()>>
+  restore_value: false
+  initial_value: 'std::vector<std::function<void()>>{}'
+- id: ha_availability_changed
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: ha_value_current
+  type: std::function<bool(int, float)>
+  restore_value: false
+  # A reading is current only if it arrived from the present HA session.
+  initial_value: '[](int generation, float value) -> bool { return std::isfinite(value) && id(ha_source_connected) && generation == id(ha_source_generation); }'
+- id: ha_text_current
+  type: std::function<bool(int, const std::string &)>
+  restore_value: false
+  initial_value: '[](int generation, const std::string &value) -> bool { return id(ha_source_connected) && generation == id(ha_source_generation) && !value.empty() && value != "unknown" && value != "unavailable"; }'
+
+script:
+- id: ha_source_recovered
+  # Called by a qualified login or by an accepted heartbeat. A login never
+  # confirms heartbeat freshness; only ha_heartbeat_confirm does that.
+  then:
+  - lambda: |-
+      id(ha_availability_changed) = false;
+      if (id(ha_qualified_clients).empty())
+        return;
+      if (id(ha_heartbeat_lapsed))
+        return;
+      if (!id(ha_source_connected)) {
+        id(ha_source_connected) = true;
+        id(ha_availability_changed) = true;
+      }
+      if (id(ha_availability_changed))
+        for (auto &callback : id(ha_source_recovered_callbacks))
+          callback();
+  - script.execute:
+      id: ha_availability_refresh
+      changed: !lambda return id(ha_availability_changed);
+
+- id: ha_heartbeat_confirm
+  # An accepted heartbeat is the only confirmation of liveness; a replay of
+  # an unchanged value counts because binary on_state can deduplicate it.
+  then:
+  - lambda: |-
+      // An accepted heartbeat is the only confirmation of liveness.
+      id(ha_heartbeat_lapsed) = false;
+
+- id: ha_availability_refresh
+  # Redraw through the existing profiled/deferred path only on a real
+  # availability transition. refresh_visible_time already respects display OFF
+  # and camera ownership.
+  parameters:
+    changed: bool
+  then:
+  - if:
+      condition:
+        lambda: return changed;
+      then:
+      - lambda: id(ha_availability_changed) = false;
+      - script.execute: refresh_visible_time
+
+- id: ha_heartbeat_timeout
+  mode: restart
+  then:
+  - delay: !lambda |-
+      static constexpr long long ha_heartbeat_timeout_ms_raw = ${ (ha_heartbeat_timeout_ms | int) if ((ha_heartbeat_timeout_ms | string) == ((ha_heartbeat_timeout_ms | int) | string)) and (ha_heartbeat_timeout_ms | int) >= 1 and (ha_heartbeat_timeout_ms | int) <= 2147483647 else -1 };
+      static_assert(ha_heartbeat_timeout_ms_raw >= 1 &&
+                    ha_heartbeat_timeout_ms_raw <= 2147483647LL,
+                    "ha_heartbeat_timeout_ms must be 1..2147483647");
+      return static_cast<uint32_t>(ha_heartbeat_timeout_ms_raw);
+  - if:
+      condition:
+        lambda: return id(ha_source_connected);
+      then:
+      - lambda: |-
+          // A heartbeat gap affects freshness, not session identity.
+          id(ha_source_connected) = false;
+          id(ha_heartbeat_lapsed) = true;
+          id(ha_availability_changed) = true;
+          for (auto &callback : id(ha_source_lost_callbacks))
+            callback();
+      - script.execute:
+          id: ha_availability_refresh
+          changed: !lambda return id(ha_availability_changed);
