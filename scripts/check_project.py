@@ -541,7 +541,7 @@ def test_configs():
     assert 'Suspended: display off' in camera_alert_raw
     assert '!id(lcd_backlight_switch).state' in camera_alert_raw
     assert "camera_min_hold_ms: '7000'" in camera_alert_raw
-    assert 'camera_clear_delay: 2s' in camera_alert_raw
+    assert "camera_clear_delay_ms: '2000'" in camera_alert_raw
     assert "camera_max_hold_ms: '30000'" in camera_alert_raw
     assert 'max_hold_ms: int' in camera_alert_raw
     assert 'Maximum alert hold reached' in camera_alert_raw
@@ -673,12 +673,14 @@ def test_configs():
     assert 'name: "Camera Alert · ${camera_source_label}"' in camera_source_raw
     assert '!id(lcd_backlight_switch).state' in camera_source_raw
     assert 'id: camera_alert' in camera_source_raw
-    assert 'source_entity: ${camera_entity}' in camera_source_raw
-    assert 'source_entity: ${ camera_entity | tojson }' not in camera_source_raw
+    assert 'id(camera_alert).execute(' in camera_source_raw
+    assert 'id(camera_alert_outstanding) >= ${camera_queue_max_runs}' in camera_source_raw
+    assert 'id(camera_pending_auto_sources)' in camera_source_raw
+    assert 'source_entity:' not in camera_source_raw
     assert 'detection_mask: !lambda' not in camera_source_raw
     assert 'id(camera_source_cooldown_callbacks).push_back' in camera_source_raw
     assert camera_source_raw.count('id(camera_last_auto_${camera_id}) = millis();') == 1
-    assert 'max_hold_ms: !lambda' in camera_source_raw
+    assert 'camera_max_hold_ms must be' in camera_source_raw
     assert 'camera_max_hold_ms' in camera_source_raw
     assert 'do not queue a duplicate alert' in camera_source_raw
     assert '_person_trigger' not in camera_source_raw

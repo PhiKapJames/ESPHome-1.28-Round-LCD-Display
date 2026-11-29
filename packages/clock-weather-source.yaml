@@ -18,12 +18,9 @@ text_sensor:
             (x.empty() || x == "unknown" || x == "unavailable")
                 ? -1 : id(ha_source_generation);
         id(clock_weather_condition_generation) = next;
-        if (next < 0) {
-          // HA does not forward absent attributes with an unavailable state.
-          id(clock_weather_unit_generation) = -1;
-          id(clock_weather_temperature_generation) = -1;
-          id(clock_weather_humidity_generation) = -1;
-        }
+        // The condition is the parent gate. An unavailable state hides all
+        // metrics without erasing attribute generations: HA omits unchanged
+        // attributes on recovery.
         id(ha_availability_changed) =
             (previous == id(ha_source_generation)) !=
             (next == id(ha_source_generation));
@@ -44,8 +41,9 @@ text_sensor:
         const int next = x.empty() ? -1 : id(ha_source_generation);
         id(clock_weather_unit_generation) = next;
         id(ha_availability_changed) =
-            (previous == id(ha_source_generation)) !=
-            (next == id(ha_source_generation));
+            id(clock_weather_parent_current)() &&
+            ((previous == id(ha_source_generation)) !=
+             (next == id(ha_source_generation)));
     - script.execute:
         id: ha_availability_refresh
         changed: !lambda return id(ha_availability_changed);
@@ -64,8 +62,9 @@ sensor:
         const int next = std::isfinite(x) ? id(ha_source_generation) : -1;
         id(clock_weather_temperature_generation) = next;
         id(ha_availability_changed) =
-            (previous == id(ha_source_generation)) !=
-            (next == id(ha_source_generation));
+            id(clock_weather_parent_current)() &&
+            ((previous == id(ha_source_generation)) !=
+             (next == id(ha_source_generation)));
     - script.execute:
         id: ha_availability_refresh
         changed: !lambda return id(ha_availability_changed);
@@ -83,8 +82,9 @@ sensor:
         const int next = std::isfinite(x) ? id(ha_source_generation) : -1;
         id(clock_weather_humidity_generation) = next;
         id(ha_availability_changed) =
-            (previous == id(ha_source_generation)) !=
-            (next == id(ha_source_generation));
+            id(clock_weather_parent_current)() &&
+            ((previous == id(ha_source_generation)) !=
+             (next == id(ha_source_generation)));
     - script.execute:
         id: ha_availability_refresh
         changed: !lambda return id(ha_availability_changed);

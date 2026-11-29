@@ -46,6 +46,20 @@ globals:
   type: int
   restore_value: false
   initial_value: '-1'
+# The condition state is the parent availability gate. Attribute generations
+# are kept independently so unchanged attributes reappear when it recovers.
+- id: clock_weather_parent_current
+  type: std::function<bool()>
+  restore_value: false
+  initial_value: '[]() -> bool { return id(ha_source_connected) && id(clock_weather_condition_generation) == id(ha_source_generation); }'
+- id: clock_weather_metric_current
+  type: std::function<bool(int, float)>
+  restore_value: false
+  initial_value: '[](int generation, float value) -> bool { return id(clock_weather_parent_current)() && id(ha_value_current)(generation, value); }'
+- id: clock_weather_unit_current
+  type: std::function<bool(int, const std::string &)>
+  restore_value: false
+  initial_value: '[](int generation, const std::string &value) -> bool { return id(clock_weather_parent_current)() && id(ha_text_current)(generation, value); }'
 
 display:
 - id: !extend main_display
@@ -242,7 +256,7 @@ display:
         }
       };
 
-      const std::string clock_style = ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((clock_face_style.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
+      const std::string clock_style = ([]() -> const char * { static_assert(${'false' if '\x00' in (clock_face_style | string) else 'true'}, "clock_face_style must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((clock_face_style.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
 
       // -------------------------------------------------------------------
       // ORIGINAL — established nested-ring face, preserved as the default.
@@ -569,11 +583,11 @@ display:
         const float temp = id(clock_weather_temperature_value);
         const float humidity = id(clock_weather_humidity_value);
         const std::string &temp_unit = id(clock_weather_temperature_unit_value);
-        const bool temp_ok = id(ha_value_current)(
+        const bool temp_ok = id(clock_weather_metric_current)(
             id(clock_weather_temperature_generation), temp);
-        const bool humidity_ok = id(ha_value_current)(
+        const bool humidity_ok = id(clock_weather_metric_current)(
             id(clock_weather_humidity_generation), humidity);
-        const bool unit_ok = id(ha_text_current)(
+        const bool unit_ok = id(clock_weather_unit_current)(
             id(clock_weather_unit_generation), temp_unit);
 
         if (temp_ok) {
@@ -599,4 +613,4 @@ display:
       it.fill(background);
       draw_centered(120, 92, id(clock_small_font), red, "CLOCK STYLE");
       draw_centered(120, 126, id(clock_small_font), white, "UNKNOWN");
-      draw_centered(120, 164, id(clock_tiny_font), gray, ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((clock_face_style.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+      draw_centered(120, 164, id(clock_tiny_font), gray, ([]() -> const char * { static_assert(${'false' if '\x00' in (clock_face_style | string) else 'true'}, "clock_face_style must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((clock_face_style.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());

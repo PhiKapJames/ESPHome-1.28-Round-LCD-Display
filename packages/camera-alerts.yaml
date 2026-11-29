@@ -3,13 +3,13 @@
 substitutions:
   camera_image_width: '200'
   camera_image_height: '112'
-  camera_hold_time: 15s
+  camera_hold_time_ms: '15000'
   camera_min_hold_ms: '7000'
-  camera_clear_delay: 2s
+  camera_clear_delay_ms: '2000'
   camera_max_hold_ms: '30000'
   camera_refresh_interval_ms: '0'
-  camera_download_timeout: 20s
-  camera_error_hold_time: 4s
+  camera_download_timeout_ms: '20000'
+  camera_error_hold_time_ms: '4000'
   camera_queue_expire_ms: '60000'
   camera_queue_max_runs: '20'
   camera_min_free_heap: '100000'
@@ -39,14 +39,17 @@ esphome:
           id(camera_alert_phase) = 0;
           id(camera_snapshot_active_slot) = 0;
           id(camera_snapshot_pending_slot) = 0;
+          id(camera_pending_auto_sources).clear();
+          id(camera_alert_outstanding) = 0;
           id(camera_active_detection_mask) = 0;
           id(camera_detection_clear_ready) = false;
           id(camera_hold_started_ms) = 0;
+          id(camera_hold_start_valid) = false;
           id(camera_active_max_hold_ms) = 0;
           id(camera_snapshot_base_url).clear();
 
           const std::string placeholder =
-              ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ (((ha_base_url ~ '/api/camera_proxy/camera.round_minion_placeholder').encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
+              ([]() -> const char * { static_assert(${'false' if '\x00' in (ha_base_url | string) else 'true'}, "ha_base_url must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ (((ha_base_url ~ '/api/camera_proxy/camera.round_minion_placeholder').encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
           id(camera_snapshot).set_url(placeholder);
           id(camera_snapshot_next).set_url(placeholder);
           id(camera_alert_status).publish_state("Suspended: display off");
@@ -141,6 +144,12 @@ image:
         id(camera_snapshot_active_slot) = 1;
         id(camera_snapshot_pending_slot) = 0;
         id(camera_alert_phase) = 3;
+        if (first_frame) {
+          // The documented cap starts at the first successfully decoded frame,
+          // before any additional rendering or scheduling work.
+          id(camera_hold_started_ms) = millis();
+          id(camera_hold_start_valid) = true;
+        }
         id(camera_alert_status).publish_state(
             "Showing " + id(camera_active_status_label) + " snapshot");
         if (first_frame) {
@@ -246,6 +255,10 @@ image:
         id(camera_snapshot_active_slot) = 2;
         id(camera_snapshot_pending_slot) = 0;
         id(camera_alert_phase) = 3;
+        if (first_frame) {
+          id(camera_hold_started_ms) = millis();
+          id(camera_hold_start_valid) = true;
+        }
         id(camera_alert_status).publish_state(
             "Showing " + id(camera_active_status_label) + " snapshot");
         if (first_frame) {
@@ -364,7 +377,7 @@ globals:
 - id: camera_hold_cap_reached
   type: std::function<bool()>
   restore_value: false
-  initial_value: '[]() -> bool { const int32_t limit_ms = id(camera_active_max_hold_ms); return limit_ms > 0 && id(camera_hold_started_ms) != 0 && (uint32_t) (millis() - id(camera_hold_started_ms)) >= static_cast<uint32_t>(limit_ms); }'
+  initial_value: '[]() -> bool { const int32_t limit_ms = id(camera_active_max_hold_ms); return limit_ms > 0 && id(camera_hold_start_valid) && (uint32_t) (millis() - id(camera_hold_started_ms)) >= static_cast<uint32_t>(limit_ms); }'
 - id: camera_alert_source_entities
   # Parallel registry populated by each camera-source instance at boot. A
   # queued request re-reads the originating source's enable switch when its
@@ -416,14 +429,35 @@ globals:
   type: std::vector<std::function<int32_t()>>
   restore_value: false
   initial_value: 'std::vector<std::function<int32_t()>>{}'
+# At most one automatic request waits per source, so a noisy detector cannot
+# fill the shared queue. Capacity includes the running alert and every queued
+# entry that has not begun evaluation yet.
+- id: camera_pending_auto_sources
+  type: std::vector<std::string>
+  restore_value: false
+  initial_value: 'std::vector<std::string>{}'
+- id: camera_alert_outstanding
+  type: int
+  restore_value: false
+  initial_value: '0'
+# millis()==0 is a valid first-frame time, so the cap needs an explicit start flag.
+- id: camera_hold_start_valid
+  type: bool
+  restore_value: false
+  initial_value: 'false'
 
 script:
 - id: camera_clear_timer
-  # A detector must remain continuously clear for camera_clear_delay.
+  # A detector must remain continuously clear for camera_clear_delay_ms.
   # Any new person/vehicle detection stops this script and resets readiness.
   mode: restart
   then:
-  - delay: ${camera_clear_delay}
+  - delay: !lambda |-
+      static constexpr long long camera_clear_delay_ms_raw = ${ (camera_clear_delay_ms | int) if ((camera_clear_delay_ms | string) == ((camera_clear_delay_ms | int) | string)) and (camera_clear_delay_ms | int) >= 0 and (camera_clear_delay_ms | int) <= 2147483647 else -1 };
+      static_assert(camera_clear_delay_ms_raw >= 0 &&
+                    camera_clear_delay_ms_raw <= 2147483647LL,
+                    "camera_clear_delay_ms must be 0..2147483647");
+      return static_cast<uint32_t>(camera_clear_delay_ms_raw);
   - lambda: |-
       if (id(camera_alert_active) &&
           !id(camera_alert_is_override) &&
@@ -448,16 +482,19 @@ script:
                  id(camera_active_entity) == source_entity;
       then:
       - lambda: |-
-          id(camera_active_detection_mask) = detection_mask;
-          if (!id(camera_alert_is_override) &&
-              id(camera_active_max_hold_ms) == 0 &&
-              id(camera_healthy_detector_mask)(source_entity) == 0)
-            id(camera_active_detection_mask) = 0;
+          // One authoritative value drives both readiness and the clear timer.
+          // Uncapped automatic holds use only healthy detector bits; capped
+          // holds keep the documented last-valid-state policy.
+          const bool uncapped = !id(camera_alert_is_override) &&
+                                id(camera_active_max_hold_ms) == 0;
+          id(camera_active_detection_mask) =
+              uncapped ? id(camera_healthy_detector_mask)(source_entity)
+                       : detection_mask;
           if (id(camera_active_detection_mask) != 0)
             id(camera_detection_clear_ready) = false;
       - if:
           condition:
-            lambda: return detection_mask == 0;
+            lambda: return id(camera_active_detection_mask) == 0;
           then:
           - script.execute: camera_clear_timer
           else:
@@ -471,7 +508,7 @@ script:
   - while:
       condition:
         lambda: |-
-          static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+          static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if ((camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string)) and (camera_refresh_interval_ms | int) >= 0 and (camera_refresh_interval_ms | int) <= 2147483647 else -1 };
           static_assert(refresh_interval_ms_raw >= 0 &&
                         refresh_interval_ms_raw <= 2147483647LL,
                         "camera_refresh_interval_ms must be 0..2147483647");
@@ -486,7 +523,7 @@ script:
       # Never sleep past the hard cap; the alert can be torn down while this
       # delay is pending, and a full interval would outlive the alert.
       - delay: !lambda |-
-          static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+          static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if ((camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string)) and (camera_refresh_interval_ms | int) >= 0 and (camera_refresh_interval_ms | int) <= 2147483647 else -1 };
           static_assert(refresh_interval_ms_raw >= 0 &&
                         refresh_interval_ms_raw <= 2147483647LL,
                         "camera_refresh_interval_ms must be 0..2147483647");
@@ -495,7 +532,7 @@ script:
           if (refresh_interval_ms <= 0 || id(camera_hold_cap_reached)())
             return 0;
           const int32_t limit_ms = id(camera_active_max_hold_ms);
-          if (limit_ms > 0 && id(camera_hold_started_ms) != 0) {
+          if (limit_ms > 0 && id(camera_hold_start_valid)) {
             const uint32_t elapsed =
                 millis() - id(camera_hold_started_ms);
             if (elapsed >= static_cast<uint32_t>(limit_ms))
@@ -509,7 +546,7 @@ script:
       - if:
           condition:
             lambda: |-
-              static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+              static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if ((camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string)) and (camera_refresh_interval_ms | int) >= 0 and (camera_refresh_interval_ms | int) <= 2147483647 else -1 };
               static_assert(refresh_interval_ms_raw >= 0 &&
                             refresh_interval_ms_raw <= 2147483647LL,
                             "camera_refresh_interval_ms must be 0..2147483647");
@@ -560,7 +597,12 @@ script:
                 lambda: |-
                   return !id(camera_alert_active) ||
                          id(camera_snapshot_pending_slot) == 0;
-              timeout: ${camera_download_timeout}
+              timeout: !lambda |-
+                static constexpr long long camera_download_timeout_ms_raw = ${ (camera_download_timeout_ms | int) if ((camera_download_timeout_ms | string) == ((camera_download_timeout_ms | int) | string)) and (camera_download_timeout_ms | int) >= 1 and (camera_download_timeout_ms | int) <= 2147483647 else -1 };
+                static_assert(camera_download_timeout_ms_raw >= 1 &&
+                              camera_download_timeout_ms_raw <= 2147483647LL,
+                              "camera_download_timeout_ms must be 1..2147483647");
+                return static_cast<uint32_t>(camera_download_timeout_ms_raw);
 
           - if:
               condition:
@@ -606,13 +648,29 @@ script:
   - if:
       condition:
         lambda: |-
+          // Every admitted instance reaches this point once, including ones
+          // rejected below. Release its capacity slot and the source's single
+          // pending entry before any early exit.
+          if (id(camera_alert_outstanding) > 0)
+            id(camera_alert_outstanding)--;
+          if (!override_request) {
+            for (size_t i = 0;
+                 i < id(camera_pending_auto_sources).size(); i++) {
+              if (id(camera_pending_auto_sources)[i] == source_entity) {
+                id(camera_pending_auto_sources).erase(
+                    id(camera_pending_auto_sources).begin() + i);
+                break;
+              }
+            }
+          }
+
           if (!id(display_initialized) ||
               !id(lcd_backlight_switch).state ||
               id(camera_alert_active))
             return false;
 
           if (!override_request) {
-            static constexpr long long queue_expire_ms_raw = ${ (camera_queue_expire_ms | int) if (camera_queue_expire_ms | string) == ((camera_queue_expire_ms | int) | string) else -1 };
+            static constexpr long long queue_expire_ms_raw = ${ (camera_queue_expire_ms | int) if ((camera_queue_expire_ms | string) == ((camera_queue_expire_ms | int) | string)) and (camera_queue_expire_ms | int) >= 1 and (camera_queue_expire_ms | int) <= 2147483647 else -1 };
             static_assert(queue_expire_ms_raw >= 1 &&
                           queue_expire_ms_raw <= 2147483647LL,
                           "camera_queue_expire_ms must be 1..2147483647");
@@ -722,6 +780,7 @@ script:
                    : id(camera_current_detector_mask)(source_entity));
           id(camera_detection_clear_ready) = false;
           id(camera_hold_started_ms) = 0;
+          id(camera_hold_start_valid) = false;
           id(camera_snapshot_base_url).clear();
           id(camera_active_entity) = source_entity;
           id(camera_active_source_label) = source_label;
@@ -769,7 +828,7 @@ script:
           std::string path = picture_path;
           const std::string expected =
               "/api/camera_proxy/" + source_entity;
-          std::string base = ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((ha_base_url.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
+          std::string base = ([]() -> const char * { static_assert(${'false' if '\x00' in (ha_base_url | string) else 'true'}, "ha_base_url must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((ha_base_url.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
           while (!base.empty() && base.back() == '/') base.pop_back();
 
           // An absolute entity_picture is accepted only for the configured HA origin.
@@ -847,7 +906,12 @@ script:
           - wait_until:
               condition:
                 lambda: return id(camera_snapshot_pending_slot) == 0;
-              timeout: ${camera_download_timeout}
+              timeout: !lambda |-
+                static constexpr long long camera_download_timeout_ms_raw = ${ (camera_download_timeout_ms | int) if ((camera_download_timeout_ms | string) == ((camera_download_timeout_ms | int) | string)) and (camera_download_timeout_ms | int) >= 1 and (camera_download_timeout_ms | int) <= 2147483647 else -1 };
+                static_assert(camera_download_timeout_ms_raw >= 1 &&
+                              camera_download_timeout_ms_raw <= 2147483647LL,
+                              "camera_download_timeout_ms must be 1..2147483647");
+                return static_cast<uint32_t>(camera_download_timeout_ms_raw);
           - if:
               condition:
                 lambda: return id(camera_snapshot_pending_slot) == 1;
@@ -873,16 +937,20 @@ script:
           condition:
             lambda: return id(camera_snapshot_active_slot) != 0;
           then:
-          # Record the hold start before the refresh loop can schedule work,
-          # so every refresh deadline sees the same cap origin.
-          - lambda: id(camera_hold_started_ms) = millis();
+          # The cap origin was set when the first frame was accepted; refreshes
+          # must not move it.
           - script.execute: camera_refresh_loop
           - if:
               condition:
                 lambda: return override_request;
               then:
               # Manual snapshots retain the established fixed hold duration.
-              - delay: ${camera_hold_time}
+              - delay: !lambda |-
+                  static constexpr long long camera_hold_time_ms_raw = ${ (camera_hold_time_ms | int) if ((camera_hold_time_ms | string) == ((camera_hold_time_ms | int) | string)) and (camera_hold_time_ms | int) >= 0 and (camera_hold_time_ms | int) <= 2147483647 else -1 };
+                  static_assert(camera_hold_time_ms_raw >= 0 &&
+                                camera_hold_time_ms_raw <= 2147483647LL,
+                                "camera_hold_time_ms must be 0..2147483647");
+                  return static_cast<uint32_t>(camera_hold_time_ms_raw);
               else:
               # One completion condition covers both paths: a positive hard
               # maximum always wins, otherwise the minimum hold and the
@@ -891,7 +959,7 @@ script:
               - wait_until:
                   condition:
                     lambda: |-
-                      static constexpr long long min_hold_ms_raw = ${ (camera_min_hold_ms | int) if (camera_min_hold_ms | string) == ((camera_min_hold_ms | int) | string) else -1 };
+                      static constexpr long long min_hold_ms_raw = ${ (camera_min_hold_ms | int) if ((camera_min_hold_ms | string) == ((camera_min_hold_ms | int) | string)) and (camera_min_hold_ms | int) >= 1 and (camera_min_hold_ms | int) <= 2147483647 else -1 };
                       static_assert(min_hold_ms_raw > 0 &&
                                     min_hold_ms_raw <= 2147483647LL,
                                     "camera_min_hold_ms must be 1..2147483647");
@@ -908,10 +976,6 @@ script:
                         return true;
                       return elapsed >= minimum &&
                              id(camera_detection_clear_ready);
-                  timeout: !lambda |-
-                    return max_hold_ms > 0
-                               ? static_cast<uint32_t>(max_hold_ms)
-                               : SCHEDULER_DONT_RUN;
               - if:
                   condition:
                     lambda: |-
@@ -926,7 +990,12 @@ script:
                                id(camera_active_status_label).c_str(),
                                max_hold_ms);
           else:
-          - delay: ${camera_error_hold_time}
+          - delay: !lambda |-
+              static constexpr long long camera_error_hold_time_ms_raw = ${ (camera_error_hold_time_ms | int) if ((camera_error_hold_time_ms | string) == ((camera_error_hold_time_ms | int) | string)) and (camera_error_hold_time_ms | int) >= 0 and (camera_error_hold_time_ms | int) <= 2147483647 else -1 };
+              static_assert(camera_error_hold_time_ms_raw >= 0 &&
+                            camera_error_hold_time_ms_raw <= 2147483647LL,
+                            "camera_error_hold_time_ms must be 0..2147483647");
+              return static_cast<uint32_t>(camera_error_hold_time_ms_raw);
 
       - lambda: |-
           const bool success = id(camera_snapshot_active_slot) != 0;
@@ -944,7 +1013,7 @@ script:
       - lambda: |-
           // Do not retain a token-bearing URL after the request completes.
           const std::string placeholder =
-              ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ (((ha_base_url ~ '/api/camera_proxy/camera.round_minion_placeholder').encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
+              ([]() -> const char * { static_assert(${'false' if '\x00' in (ha_base_url | string) else 'true'}, "ha_base_url must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ (((ha_base_url ~ '/api/camera_proxy/camera.round_minion_placeholder').encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })();
           id(camera_snapshot).set_url(placeholder);
           id(camera_snapshot_next).set_url(placeholder);
           id(camera_snapshot_base_url).clear();
@@ -952,6 +1021,7 @@ script:
           id(camera_active_detection_mask) = 0;
           id(camera_detection_clear_ready) = false;
           id(camera_hold_started_ms) = 0;
+          id(camera_hold_start_valid) = false;
           id(camera_active_max_hold_ms) = 0;
 
           // If another camera request is queued, this timestamp prevents it from

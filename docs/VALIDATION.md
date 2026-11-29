@@ -7,7 +7,11 @@ The repository uses three complementary validation layers:
    renderer, camera-routing, display-profiler, backlight-gating, and regression
    checks.
 3. `.github/workflows/validate.yaml` runs the real ESPHome toolchain on every
-   pull request and push to `main`.
+   pull request and push to `main`. A `shared-checks` job runs the offline
+   checks before the `build` and `preview` jobs; both matrix jobs depend on it.
+   Branch protection must require **`shared-checks` itself**, not only the
+   matrix jobs: a skipped dependency can otherwise be treated as successful
+   even when its required checks never ran.
 
 The Actions matrix currently covers these 14 synthetic configurations:
 
@@ -31,14 +35,14 @@ The `*-example*` fixtures are local mirrors of the public `examples/` files;
 drift from its mirror, so the documented copy-paste configurations always keep
 compiling against the current template interfaces.
 
-Every matrix job runs the offline checks and behavioral suite, then both
-`esphome config` and `esphome compile` using
-`ghcr.io/esphome/esphome:2026.11.0`. The config step additionally fails if
+The shared job runs the offline checks and behavioral suite once. Every
+`build` matrix job then runs `esphome config` and `esphome compile` using
+`ghcr.io/esphome/esphome:2026.11.0`; the separate `preview` job compiles the
+weather-station preview. The config step additionally fails if
 ESPHome emits `Could not resolve substitution variable`, because that warning can
 otherwise coexist with a successful firmware build. The synthetic fixtures
-contain no deployment secrets and are never installed by CI. A separate job
-also compiles `tests/preview/weather_station.yaml` so drift in the host clock
-preview's shared HA helper IDs is caught.
+contain no deployment secrets and are never installed by CI. The preview compile
+catches drift in the host clock preview's shared HA helper IDs.
 
 The offline Python checks are intentionally **not** described as a compiler and
 do not replace ESPHome validation. Likewise, this document does not claim that

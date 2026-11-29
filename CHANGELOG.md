@@ -25,11 +25,18 @@
   cancellation cleanup and the fixed manual hold are preserved. Optional refresh
   stops at the hard cap, shortens its last delay to the remaining time, and
   discards frames that finish after the cap.
-- Public duration substitutions are validated before narrowing to ESPHome's
-  32-bit scheduler time. Negative, zero where invalid, non-integer-literal,
-  overflowing, and scheduler-sentinel values fail at compile time; intentional zero values
-  still mean "disabled". Guards apply to remote package consumers through the
-  shared YAML.
+- Public duration substitutions are validated in Jinja's arbitrary-precision
+  integer domain before narrowing to ESPHome's 32-bit scheduler time. Negative,
+  zero where invalid, non-integer-literal, overflowing, and scheduler-sentinel
+  values fail at compile time; intentional zero values still mean "disabled".
+  Guards apply to every generated C++ duration token and to remote package
+  consumers through the shared YAML.
+- The remaining native time fields moved to guarded integer milliseconds and
+  explicit `!lambda` values: `camera_hold_time_ms` (`15000`),
+  `camera_clear_delay_ms` (`2000`), `camera_download_timeout_ms` (`20000`),
+  `camera_error_hold_time_ms` (`4000`), and `ha_heartbeat_timeout_ms`
+  (`30000`). `camera_download_timeout_ms` and `ha_heartbeat_timeout_ms` must be
+  at least 1; zero remains valid for the other three.
 - HA data availability now distinguishes unavailable, unknown, non-finite, and
   stale values from current readings using source generations. Each HA gap
   advances the generation exactly once, whether detected by an optional private
@@ -37,16 +44,32 @@
   log-only clients do not invalidate data. The heartbeat timeout is armed at
   boot before the first heartbeat state; the API connect hook is rechecked after
   subscriptions install, and a same-value heartbeat replay also restores
-  liveness. Weather condition and attributes carry their own generations, and
-  an unavailable condition invalidates cached attributes. Availability
+  liveness. Weather condition and attributes carry their own generations; an
+  unavailable condition hides metrics without erasing valid same-session
+  attribute generations. Availability
   redraws use the normal profiled path, never change the backlight, and never
   draw over camera alerts.
 - Text substitutions embedded in C++ lambdas are emitted as UTF-8 byte arrays.
   Labels, suffixes, clock styles, camera strings, and HA origins now safely
   carry quotes, backslashes, apostrophes, astral-plane Unicode such as emoji,
-  percent signs, and escaped control characters.
+  percent signs, and escaped control characters. U+0000 is rejected at
+  expansion with a field-specific compile error because these values cross
+  C-string interfaces.
 - Breaking configuration change: `camera_min_hold_time` is renamed to
-  `camera_min_hold_ms` and takes an integer millisecond value.
+  `camera_min_hold_ms` and takes an integer millisecond value. The five native
+  time substitutions listed above are also renamed from `Ns` strings to `_ms`
+  integer literals.
+- Camera alerts now use one effective detector mask for readiness and the clear
+  timer, start the hold clock at the first accepted frame, coalesce at most one
+  pending automatic request per source with explicit queue-capacity admission,
+  and never treat an uncapped wait as a finite scheduler timeout.
+- CI runs offline checks once in a `shared-checks` job that both the build
+  matrix and preview job depend on. Branch protection must require
+  `shared-checks` itself; a skipped dependency can otherwise pass as successful.
+- Known follow-up (pre-existing): periodic camera refresh still reuses the
+  token-bearing snapshot URL captured at alert start. Token rotation during an
+  alert can break refresh until the next alert. A safe fix needs a keyed getter
+  with origin/path/token checks and token-free logs; it is not changed here.
 - Added executable host-side regressions that extract real lambda bodies from
   expanded YAML and compile/run them; CI runs the suite in every matrix job
   and also compiles the weather-station host preview fixture.

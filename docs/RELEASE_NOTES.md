@@ -79,24 +79,35 @@ see the [changelog](../CHANGELOG.md).
   Optional refresh stops at the hard cap, shortens its last delay to the
   remaining time, and discards a frame that finishes after the cap. Manual
   snapshots keep the fixed hold.
-- `page_duration_ms`, `clock_page_duration_ms`, camera cooldown/refresh/queue,
-  and camera hold settings must be strict integer milliseconds before narrowing
-  to ESPHome's 32-bit scheduler time. Zero remains valid only where it means
-  "disabled"; scheduler-sentinel, fractional, and overflowing values are
-  rejected.
+- All configurable durations, including `camera_hold_time_ms`,
+  `camera_clear_delay_ms`, `camera_download_timeout_ms`,
+  `camera_error_hold_time_ms`, and `ha_heartbeat_timeout_ms`, must be strict
+  integer milliseconds validated in Jinja before narrowing to ESPHome's 32-bit
+  scheduler time. Zero remains valid only where it means "disabled";
+  scheduler-sentinel, fractional, and overflowing values are rejected. The five
+  migrated native fields emit bounded `uint32_t` values through `!lambda`.
 - Unavailable, unknown, non-finite, and stale HA values render as placeholders.
   An optional private heartbeat detects HA source gaps and reconnects without
   relying on `api.connected` alone, with its timeout armed at boot; without a
   heartbeat, state-subscribed API client connect/disconnect events provide the
   same one-step gap generation; the connect hook is rechecked after subscriptions
   are installed, and a repeated same-value heartbeat state also restores
-  liveness. Log-only clients do not invalidate or restore data. Weather condition
-  and attributes carry their own generations so an unavailable condition also
-  invalidates cached attributes and stale values never look current. Availability
-  redraws never change the backlight or draw over a camera alert.
+  liveness. Log-only clients do not invalidate or restore data. A heartbeat
+  lapse hides values without advancing the HA session generation. Weather
+  condition gates the display while preserving valid same-session attribute
+  generations, so stale values never look current. Availability redraws never
+  change the backlight or draw over a camera alert.
 - Public text substitutions embedded in C++ lambdas are emitted as UTF-8 byte
   arrays, including quotes, backslashes, apostrophes, astral-plane Unicode such
-  as emoji, percent signs, and escaped control characters.
+  as emoji, percent signs, and escaped control characters. U+0000 is rejected at
+  expansion with a field-specific compile error.
+- Breaking syntax change: `camera_min_hold_time` became `camera_min_hold_ms`;
+  `camera_hold_time`, `camera_clear_delay`, `camera_download_timeout`,
+  `camera_error_hold_time`, and `ha_heartbeat_timeout` became the corresponding
+  `_ms` integer-literal substitutions.
+- Known pre-existing follow-up: periodic refresh reuses the token-bearing
+  snapshot URL captured at alert start. A safe fix needs a keyed getter with
+  origin/path/token checks and token-free logs; it is not included in 0.10.0.
 - Breaking configuration change: `camera_min_hold_time` is now
   `camera_min_hold_ms` with an integer value such as `'7000'`.
 

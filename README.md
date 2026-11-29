@@ -291,12 +291,12 @@ that attribute. By default each accepted trigger requests one still. Setting
 during the alert window. Automatic detector alerts show for at least
 `camera_min_hold_ms`, continue while any enabled person/vehicle detector for
 that camera remains active, and normally end after all enabled detectors stay
-clear for `camera_clear_delay`. Detector state is re-read when a queued alert
+clear for `camera_clear_delay_ms`. Detector state is re-read when a queued alert
 starts, so a detector that cleared while waiting cannot hold the alert open.
 The shared `camera_max_hold_ms` (30 seconds by default) provides a hard bound
 that wins over both the minimum and clear delay; it may be overridden in an
 individual camera-source entry. Manual snapshot buttons continue to use the
-fixed `camera_hold_time`. This is still not a live stream and a still is not
+fixed `camera_hold_time_ms`. This is still not a live stream and a still is not
 necessarily the exact frame that caused detection. Only the expected camera
 proxy path and configured origin are accepted. Token-bearing URLs are not logged
 by the project's own logs, and potentially URL-bearing component logs are muted.

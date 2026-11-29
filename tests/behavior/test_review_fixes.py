@@ -18,11 +18,43 @@ sys.path.insert(0, str(HERE))
 
 import cpp_harness as h  # noqa: E402
 import test_five_fixes as five  # noqa: E402
+import test_junior_review as junior  # noqa: E402
 
 INCLUDES = ('cstdio', 'cstdint', 'cmath', 'string', 'vector', 'functional')
 HA_CONFIG = HERE.parent / 'esp32-c3-one-metric.yaml'
 NO_HEARTBEAT_CONFIG = HERE.parent / 'esp32-c3-camera.yaml'
 MULTI_CAMERA_CONFIG = HERE.parent / 'esp32-c3-multi-camera.yaml'
+
+def ha_prelude():
+    probe = junior.HaSessionTest()
+    hooks = junior.HaSessionTest._shared(probe)
+    return junior.HaSessionTest._prelude(probe, hooks)
+
+
+CAMERA_SUBMISSION_STUBS = """\
+#define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
+static uint32_t harness_millis = 0;
+uint32_t millis() { return harness_millis; }
+struct TextStub {
+  bool has_state() const { return true; }
+  std::string state = "http://example.invalid/snapshot";
+};
+static TextStub harness_stub_camera_picture_path_test;
+struct AlertStub {
+  int calls = 0;
+  int32_t max_hold_ms = -1;
+  bool is_running() const { return false; }
+  void execute(const std::string &, const std::string &, const std::string &,
+               const std::string &, bool, bool, int32_t max_hold, int32_t) {
+    calls++;
+    max_hold_ms = max_hold;
+  }
+};
+static AlertStub harness_stub_camera_alert;
+"""
 
 
 def run_snippets(*snippets, prelude='', main_body, signature='void harness_body()'):
@@ -37,153 +69,102 @@ def run_snippets(*snippets, prelude='', main_body, signature='void harness_body(
 
 
 class HeartbeatGapTest(unittest.TestCase):
-    """A gap advances generation once; either heartbeat state proves liveness."""
+    """A heartbeat lapse hides values without changing the HA session."""
 
     def test_recovery_does_not_advance_generation_again(self):
-        config = h.expand_fixture(HA_CONFIG)
-        body = h.find_lambda(config, marker='!id(ha_source_connected)')
-        prelude = """\
-#define id(name) harness_stub_##name
-static bool harness_stub_ha_source_connected = false;
-static bool harness_stub_ha_source_gap_pending = false;
-static int harness_stub_ha_source_generation = 5;
-static bool harness_stub_ha_availability_changed = false;
-"""
+        prelude = ha_prelude()
         main = """\
+const std::string ha = "Home Assistant 2026.11.0";
+const std::string address = "127.0.0.1";
 auto report = []() {
   std::printf("%d%d%d ", harness_stub_ha_source_connected ? 1 : 0,
               harness_stub_ha_source_generation,
               harness_stub_ha_availability_changed ? 1 : 0);
 };
-harness_body(true); report();
-harness_body(true); report();
+on_connect(ha, address);
 harness_stub_ha_source_connected = false;
-harness_stub_ha_source_gap_pending = true;
-harness_body(false); report();
+harness_stub_ha_heartbeat_lapsed = true;
+recover(); report();
+recover(); report();
+on_disconnect(ha, address);
+on_connect(ha, address);  // the connect hook performs recovery
+report();
 std::printf("\\n");
 return 0;
 """
-        result = h.run_lambda(body, includes=INCLUDES, prelude=prelude,
-                              signature='void harness_body(bool x)',
-                              main_body=main)
+        result = h.run_lambda(
+            '// hooks live in the prelude', includes=INCLUDES, prelude=prelude,
+            signature='void harness_body()', main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '161 160 161')
+        self.assertEqual(result.stdout.strip(), '141 140 151')
 
     def test_unchanged_sensor_replay_is_current_after_the_gap(self):
-        config = h.expand_fixture(HA_CONFIG)
-        timeout = h.find_lambda(config, marker='id(ha_source_connected) = false')
-        recovery = h.find_lambda(config, marker='!id(ha_source_connected)')
-        current = h.find_lambda(
-            config, marker='[](int generation, float value) -> bool')
-        prelude = """\
-#define id(name) harness_stub_##name
-static bool harness_stub_ha_source_connected = true;
-static bool harness_stub_ha_source_gap_pending = false;
-static int harness_stub_ha_source_generation = 4;
-static bool harness_stub_ha_availability_changed = false;
-static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks;
-"""
-        snippets = (
-            f"void timeout_step() {{\n{timeout}\n}}",
-            f"void recovery_step(bool x) {{\n{recovery}\n}}",
-            f"auto current = {current};",
-        )
+        prelude = ha_prelude()
         main = """\
-timeout_step();
-std::printf("%d ", current(5, 21.5f) ? 1 : 0);
-recovery_step(false);
-std::printf("%d%d%d\\n", current(5, 21.5f) ? 1 : 0,
+on_connect("Home Assistant 2026.11.0", "127.0.0.1");
+heartbeat_timeout();
+std::printf("%d ", harness_stub_ha_value_current(4, 21.5f) ? 1 : 0);
+recover();
+std::printf("%d%d%d\\n",
+            harness_stub_ha_value_current(4, 21.5f) ? 1 : 0,
             harness_stub_ha_source_generation,
             harness_stub_ha_source_connected ? 1 : 0);
 return 0;
 """
-        result = run_snippets(*snippets, prelude=prelude, main_body=main)
+        result = h.run_lambda(
+            '// hooks live in the prelude', includes=INCLUDES, prelude=prelude,
+            signature='void harness_body()', main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '0 151')
+        self.assertEqual(result.stdout.strip(), '0 141')
 
 
 class ApiGapTest(unittest.TestCase):
-    """Without a heartbeat, API client gaps still invalidate HA data."""
+    """Only the qualified HA session may invalidate cached HA readings."""
 
     def test_api_disconnect_and_reconnect_use_one_generation_step(self):
-        config = h.expand_fixture(NO_HEARTBEAT_CONFIG)
-        disconnect = h.find_lambda(config, marker='API client disconnected')
-        connect = h.find_lambda(
-            config, marker='state-subscribed API client is present')
-        recovery = h.find_lambda(config, marker='!id(ha_source_connected)')
-        current = h.find_lambda(
-            config, marker='[](int generation, float value) -> bool')
-        prelude = """\
-#define id(name) harness_stub_##name
-struct ApiServerStub {
-  bool is_connected_with_state_subscription() const {
-    return state_subscription;
-  }
-  bool state_subscription = true;
-};
-static ApiServerStub harness_stub_global_api_server;
-#define global_api_server (&harness_stub_global_api_server)
-static bool harness_stub_ha_source_connected = true;
-static bool harness_stub_ha_source_gap_pending = false;
-static int harness_stub_ha_source_generation = 4;
-static bool harness_stub_ha_availability_changed = false;
-static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks;
-"""
-        snippets = (
-            f"void disconnect_step() {{\n{disconnect}\n}}",
-            f"bool connect_step() {{\n{connect}\n}}",
-            f"void recovery_step() {{\n{recovery}\n}}",
-            f"auto current = {current};",
-        )
+        prelude = ha_prelude()
         main = """\
-harness_stub_global_api_server.state_subscription = false;
-disconnect_step();
+const std::string ha = "Home Assistant 2026.11.0";
+const std::string logger = "ESPHome Device Builder";
+const std::string address = "127.0.0.1";
+on_connect(ha, address);
+on_disconnect(ha, address);
 std::printf("%d%d ", harness_stub_ha_source_connected ? 1 : 0,
-            current(5, 21.5f) ? 1 : 0);
-if (connect_step()) recovery_step();
-std::printf("%d%d%d ", harness_stub_ha_source_connected ? 1 : 0,
-            current(5, 21.5f) ? 1 : 0,
-            harness_stub_ha_source_generation);
-harness_stub_global_api_server.state_subscription = true;
-if (connect_step()) recovery_step();
+            harness_stub_ha_value_current(5, 21.5f) ? 1 : 0);
+on_connect(logger, address);
+std::printf("%d%d ", harness_stub_ha_source_connected ? 1 : 0,
+            harness_stub_ha_value_current(5, 21.5f) ? 1 : 0);
+on_connect(ha, address);
 std::printf("%d%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
-            current(5, 21.5f) ? 1 : 0,
+            harness_stub_ha_value_current(5, 21.5f) ? 1 : 0,
             harness_stub_ha_source_generation);
 return 0;
 """
-        result = run_snippets(*snippets, prelude=prelude, main_body=main)
+        result = h.run_lambda(
+            '// hooks live in the prelude', includes=INCLUDES, prelude=prelude,
+            signature='void harness_body()', main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '00 005 115')
+        self.assertEqual(result.stdout.strip(), '00 00 115')
 
-    def test_disconnect_with_another_state_client_keeps_data_current(self):
-        config = h.expand_fixture(NO_HEARTBEAT_CONFIG)
-        disconnect = h.find_lambda(config, marker='API client disconnected')
-        prelude = """\
-#define id(name) harness_stub_##name
-struct ApiServerStub {
-  bool is_connected_with_state_subscription() const {
-    return state_subscription;
-  }
-  bool state_subscription = true;
-};
-static ApiServerStub harness_stub_global_api_server;
-#define global_api_server (&harness_stub_global_api_server)
-static bool harness_stub_ha_source_connected = true;
-static bool harness_stub_ha_source_gap_pending = false;
-static int harness_stub_ha_source_generation = 4;
-static bool harness_stub_ha_availability_changed = false;
-static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks;
-"""
+    def test_another_qualified_session_keeps_data_current(self):
+        prelude = ha_prelude()
         main = """\
-harness_body();
+const std::string ha = "Home Assistant 2026.11.0";
+on_connect(ha, "127.0.0.1");
+on_connect(ha, "127.0.0.2");
+on_disconnect(ha, "127.0.0.1");
+std::printf("%d%d ", harness_stub_ha_source_connected ? 1 : 0,
+            harness_stub_ha_source_generation);
+on_disconnect(ha, "127.0.0.2");
 std::printf("%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
             harness_stub_ha_source_generation);
 return 0;
 """
-        result = h.run_lambda(disconnect, includes=INCLUDES, prelude=prelude,
-                              signature='void harness_body()', main_body=main)
+        result = h.run_lambda(
+            '// hooks live in the prelude', includes=INCLUDES, prelude=prelude,
+            signature='void harness_body()', main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '14')
+        self.assertEqual(result.stdout.strip(), '14 05')
 
 
 class DetectorRawStateTest(unittest.TestCase):
@@ -207,6 +188,9 @@ class DetectorRawStateTest(unittest.TestCase):
     def test_unavailable_raw_state_keeps_last_valid_detector_for_hold(self):
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static std::string harness_stub_camera_detector_raw_prev_driveway_1;
 static bool harness_stub_camera_detector_state_driveway_1 = false;
 static bool harness_stub_camera_alert_active = true;
@@ -242,6 +226,9 @@ return 0;
     def test_unavailable_clears_uncapped_active_alert_detector(self):
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static std::string harness_stub_camera_detector_raw_prev_driveway_1;
 static bool harness_stub_camera_detector_state_driveway_1 = false;
 static bool harness_stub_camera_alert_active = true;
@@ -275,6 +262,9 @@ return 0;
     def test_unavailable_does_not_clear_another_camera_detector(self):
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static std::string harness_stub_camera_detector_raw_prev_driveway_1;
 static bool harness_stub_camera_detector_state_driveway_1 = false;
 static bool harness_stub_camera_alert_active = true;
@@ -310,6 +300,9 @@ return 0;
             self.config, marker='Reconcile detector state at execution time.')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 #define ESP_LOGI(...) do {} while (false)
 static uint32_t harness_now_ms = 20000;
 static uint32_t millis() { return harness_now_ms; }
@@ -378,6 +371,9 @@ class QueuedCooldownTest(unittest.TestCase):
             config, marker='Dropping stale queued camera request')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 #define ESP_LOGI(...) do {} while (false)
 static uint32_t harness_now_ms = 20000;
 static uint32_t millis() { return harness_now_ms; }
@@ -434,6 +430,9 @@ class HardHoldRefreshTest(unittest.TestCase):
 static uint32_t harness_now_ms = 0;
 uint32_t millis() { return harness_now_ms; }
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = true;
 struct SwitchStub { bool state; };
 static SwitchStub harness_stub_lcd_backlight_switch{true};
 static bool harness_stub_camera_alert_active = true;
@@ -443,7 +442,7 @@ static int32_t harness_stub_camera_snapshot_active_slot = 1;
 static int32_t harness_stub_camera_snapshot_pending_slot = 0;
 static std::function<bool()> harness_stub_camera_hold_cap_reached = []() {
   const int32_t limit_ms = harness_stub_camera_active_max_hold_ms;
-  return limit_ms > 0 && harness_stub_camera_hold_started_ms != 0 &&
+  return limit_ms > 0 && harness_stub_camera_hold_start_valid &&
          (uint32_t) (millis() - harness_stub_camera_hold_started_ms) >=
              static_cast<uint32_t>(limit_ms);
 };
@@ -512,11 +511,40 @@ class DurationValidationTest(unittest.TestCase):
                         {'clock_page_duration_ms': value})
                 self.assertIn('clock_page_duration_ms', str(raised.exception))
 
+    def test_oversized_integer_durations_fail_at_compile_time(self):
+        guard = five.DurationGuardTest()
+        for value in ('2147483648', '4294967296', '9223372036854775808',
+                      '18446744073709551617', '-9223372036854775809'):
+            with self.subTest(page_duration_ms=value):
+                with self.assertRaises(h.HarnessError) as raised:
+                    guard.registration_body({'page_duration_ms': value})
+                self.assertIn('page_duration_ms', str(raised.exception))
+        for value in ('2147483648', '18446744073709551617'):
+            with self.subTest(clock_page_duration_ms=value):
+                with self.assertRaises(h.HarnessError) as raised:
+                    guard.clock_interstitial_body(
+                        {'clock_page_duration_ms': value})
+                self.assertIn('clock_page_duration_ms', str(raised.exception))
+
+        max_hold = self.camera_body(
+            'camera_max_hold_ms', '18446744073709551617',
+            'camera_max_hold_ms must be')
+        with self.assertRaises(h.HarnessError) as raised:
+            h.run_lambda(
+                max_hold, includes=INCLUDES, prelude=CAMERA_SUBMISSION_STUBS,
+                signature='void harness_body(bool trigger_code, '
+                          'bool override_request)',
+                main_body='harness_body(true, false);')
+        self.assertIn('camera_max_hold_ms', str(raised.exception))
+
     def test_camera_durations_reject_fractional_values(self):
         cooldown = self.camera_body(
             'camera_cooldown_ms', '1.9', 'camera_cooldown_ms must be')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 #define ESP_LOGI(...) ((void)0)
 static uint32_t harness_millis = 0;
 uint32_t millis() { return harness_millis; }
@@ -539,9 +567,10 @@ static uint32_t harness_stub_camera_last_auto_test = 0;
             'camera_max_hold_ms', '1.9', 'camera_max_hold_ms must be')
         with self.assertRaises(h.HarnessError) as raised:
             h.run_lambda(
-                max_hold, includes=INCLUDES,
-                signature='int harness_body()',
-                main_body='return harness_body();')
+                max_hold, includes=INCLUDES, prelude=CAMERA_SUBMISSION_STUBS,
+                signature='void harness_body(bool trigger_code, '
+                          'bool override_request)',
+                main_body='harness_body(true, false);')
         self.assertIn('camera_max_hold_ms', str(raised.exception))
 
     def test_zero_is_still_valid_for_optional_camera_durations(self):
@@ -549,6 +578,9 @@ static uint32_t harness_stub_camera_last_auto_test = 0;
             'camera_cooldown_ms', '0', 'camera_cooldown_ms must be')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 #define ESP_LOGI(...) ((void)0)
 static uint32_t harness_millis = 0;
 uint32_t millis() { return harness_millis; }
@@ -570,16 +602,119 @@ static uint32_t harness_stub_camera_last_auto_test = 0;
         max_hold = self.camera_body(
             'camera_max_hold_ms', '0', 'camera_max_hold_ms must be')
         result = h.run_lambda(
-            max_hold, includes=INCLUDES, signature='int harness_body()',
-            main_body='std::printf("%d\\n", harness_body()); return 0;')
+            max_hold, includes=INCLUDES, prelude=CAMERA_SUBMISSION_STUBS,
+            signature='void harness_body(bool trigger_code, '
+                      'bool override_request)',
+            main_body=('harness_body(true, false);\n'
+                       'std::printf("%d %d\\n", '
+                       'harness_stub_camera_alert.calls, '
+                       'harness_stub_camera_alert.max_hold_ms);\n'
+                       'return 0;'))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '0')
+        # One admitted request carries the documented zero cap.
+        self.assertEqual(result.stdout.strip(), '1 0')
+
+
+class NativeDurationValidationTest(unittest.TestCase):
+    """Native delays/timeouts must be bounded milliseconds, not scheduler sentinels."""
+
+    CAMERA_FIELDS = (
+        ('camera_clear_delay_ms', '2000', 'camera_clear_delay_ms_raw', True),
+        ('camera_hold_time_ms', '15000', 'camera_hold_time_ms_raw', True),
+        ('camera_download_timeout_ms', '20000',
+         'camera_download_timeout_ms_raw', False),
+        ('camera_error_hold_time_ms', '4000',
+         'camera_error_hold_time_ms_raw', True),
+    )
+
+    def _camera_body(self, key, value, marker):
+        return DurationValidationTest().camera_body(key, value, marker)
+
+    def _heartbeat_body(self, value):
+        source = (ROOT / 'tests' / 'esp32-c3-one-metric.yaml').read_text()
+        source, count = re.subn(
+            r"(  ha_heartbeat_timeout_ms: ')[^']*(')",
+            rf"\g<1>{value}\g<2>", source, count=1)
+        if count == 0:
+            anchor = "  ha_heartbeat_entity: binary_sensor.example_ha_heartbeat\n"
+            assert anchor in source
+            source = source.replace(
+                anchor, anchor + f"  ha_heartbeat_timeout_ms: '{value}'\n", 1)
+        descriptor, name = tempfile.mkstemp(
+            prefix='.review-heartbeat-', suffix='.yaml', dir=ROOT / 'tests')
+        os.close(descriptor)
+        path = Path(name)
+        try:
+            path.write_text(source)
+            return h.find_lambda(
+                h.expand_fixture(path), marker='ha_heartbeat_timeout_ms_raw')
+        finally:
+            path.unlink()
+
+    def _run(self, body):
+        return h.run_lambda(
+            body, includes=INCLUDES, signature='uint32_t harness_body()',
+            main_body='std::printf("%u\\n", harness_body()); return 0;')
+
+    def test_default_and_boundary_values_are_emitted(self):
+        cases = [(key, default, marker) for key, default, marker, _ in
+                 self.CAMERA_FIELDS]
+        cases.append(('ha_heartbeat_timeout_ms', '30000', None))
+        for key, default, marker in cases:
+            with self.subTest(key=key, value='default'):
+                body = (self._heartbeat_body(default) if marker is None else
+                        self._camera_body(key, default, marker))
+                result = self._run(body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), default)
+
+            with self.subTest(key=key, value='upper boundary'):
+                body = (self._heartbeat_body('2147483647') if marker is None
+                        else self._camera_body(key, '2147483647', marker))
+                result = self._run(body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), '2147483647')
+
+        for key, _, marker, zero_allowed in self.CAMERA_FIELDS:
+            if not zero_allowed:
+                continue
+            with self.subTest(key=key, value='0'):
+                result = self._run(self._camera_body(key, '0', marker))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), '0')
+
+    def test_invalid_native_durations_fail_before_scheduler(self):
+        for key, _, marker, zero_allowed in self.CAMERA_FIELDS:
+            invalid = ['-1', '4294967295', '18446744073709551617']
+            if not zero_allowed:
+                invalid.append('0')
+            for value in invalid:
+                with self.subTest(key=key, value=value):
+                    with self.assertRaises(h.HarnessError) as raised:
+                        self._run(self._camera_body(key, value, marker))
+                    self.assertIn(key, str(raised.exception))
+
+        for value in ('-1', '0', '4294967295', '18446744073709551617'):
+            with self.subTest(key='ha_heartbeat_timeout_ms', value=value):
+                with self.assertRaises(h.HarnessError) as raised:
+                    self._run(self._heartbeat_body(value))
+                self.assertIn('ha_heartbeat_timeout_ms', str(raised.exception))
+
+    def test_native_unit_syntax_is_rejected_after_migration(self):
+        for key, _, marker, _ in self.CAMERA_FIELDS:
+            with self.subTest(key=key):
+                with self.assertRaises(h.HarnessError) as raised:
+                    self._run(self._camera_body(key, '2s', marker))
+                self.assertIn(key, str(raised.exception))
+        with self.assertRaises(h.HarnessError) as raised:
+            self._run(self._heartbeat_body('30s'))
+        self.assertIn('ha_heartbeat_timeout_ms', str(raised.exception))
 
 
 class StaleWeatherAttributesTest(unittest.TestCase):
-    """Weather values invalidate their generation before the display trusts them."""
+    """The condition hides cached attributes without erasing them."""
 
-    def test_unavailable_condition_and_attributes_are_not_current(self):
+    def test_condition_only_unavailable_hides_metrics(self):
         config = h.expand_fixture(HERE.parent / 'esp32-c3-weather-clock.yaml')
         bodies = {
             key: h.find_lambda(config, marker=marker)
@@ -588,13 +723,20 @@ class StaleWeatherAttributesTest(unittest.TestCase):
                 ('unit', 'id(clock_weather_temperature_unit_value) = x;'),
                 ('temperature', 'id(clock_weather_temperature_value) = x;'),
                 ('humidity', 'id(clock_weather_humidity_value) = x;'),
-                ('numeric_current',
-                 'std::isfinite(value) && id(ha_source_connected)'),
-                ('text_current', 'value != "unavailable"'),
             )
         }
-        prelude = """\
+        globals_ = {
+            key: junior.global_value(config, key)
+            for key in ('ha_value_current', 'ha_text_current',
+                        'clock_weather_parent_current',
+                        'clock_weather_metric_current',
+                        'clock_weather_unit_current')
+        }
+        prelude = f"""\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_ha_source_connected = true;
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = false;
@@ -606,6 +748,18 @@ static float harness_stub_clock_weather_temperature_value = NAN;
 static int harness_stub_clock_weather_temperature_generation = -1;
 static float harness_stub_clock_weather_humidity_value = NAN;
 static int harness_stub_clock_weather_humidity_generation = -1;
+static std::function<bool(int, float)> harness_stub_ha_value_current =
+    {globals_['ha_value_current']};
+static std::function<bool(int, const std::string &)>
+    harness_stub_ha_text_current = {globals_['ha_text_current']};
+static std::function<bool()> harness_stub_clock_weather_parent_current =
+    {globals_['clock_weather_parent_current']};
+static std::function<bool(int, float)>
+    harness_stub_clock_weather_metric_current =
+        {globals_['clock_weather_metric_current']};
+static std::function<bool(int, const std::string &)>
+    harness_stub_clock_weather_unit_current =
+        {globals_['clock_weather_unit_current']};
 """
         snippets = (
             f'void set_condition(const std::string &x) {{\n'
@@ -616,51 +770,38 @@ static int harness_stub_clock_weather_humidity_generation = -1;
             f'{bodies["temperature"]}\n}}',
             f'void set_humidity(float x) {{\n'
             f'{bodies["humidity"]}\n}}',
-            'bool numeric_current(int generation, float value) { return '
-            f'({bodies["numeric_current"]})(generation, value); }}',
-            'bool text_current(int generation, const std::string &value) '
-            f'{{ return ({bodies["text_current"]})(generation, value); }}',
         )
         main = """\
+auto report = []() {
+  std::printf("%d%d%d%d %d%d%d\\n",
+              harness_stub_clock_weather_condition_generation,
+              harness_stub_clock_weather_unit_generation,
+              harness_stub_clock_weather_temperature_generation,
+              harness_stub_clock_weather_humidity_generation,
+              harness_stub_clock_weather_unit_current(
+                  harness_stub_clock_weather_unit_generation, "°C") ? 1 : 0,
+              harness_stub_clock_weather_metric_current(
+                  harness_stub_clock_weather_temperature_generation,
+                  21.5f) ? 1 : 0,
+              harness_stub_clock_weather_metric_current(
+                  harness_stub_clock_weather_humidity_generation,
+                  40.0f) ? 1 : 0);
+};
 set_condition("sunny");
 set_unit("°C");
 set_temperature(21.5f);
 set_humidity(40.0f);
-std::printf("%d%d%d%d %d%d%d%d ",
-            harness_stub_clock_weather_condition_generation,
-            harness_stub_clock_weather_unit_generation,
-            harness_stub_clock_weather_temperature_generation,
-            harness_stub_clock_weather_humidity_generation,
-            text_current(harness_stub_clock_weather_condition_generation,
-                         "sunny") ? 1 : 0,
-            text_current(harness_stub_clock_weather_unit_generation,
-                         "°C") ? 1 : 0,
-            numeric_current(harness_stub_clock_weather_temperature_generation,
-                            21.5f) ? 1 : 0,
-            numeric_current(harness_stub_clock_weather_humidity_generation,
-                            40.0f) ? 1 : 0);
+report();
 set_condition("unavailable");
-set_unit("");
-set_temperature(NAN);
-set_humidity(NAN);
-std::printf("%d%d%d%d %d%d%d%d\\n",
-            harness_stub_clock_weather_condition_generation,
-            harness_stub_clock_weather_unit_generation,
-            harness_stub_clock_weather_temperature_generation,
-            harness_stub_clock_weather_humidity_generation,
-            text_current(harness_stub_clock_weather_condition_generation,
-                         "sunny") ? 1 : 0,
-            text_current(harness_stub_clock_weather_unit_generation,
-                         "°C") ? 1 : 0,
-            numeric_current(harness_stub_clock_weather_temperature_generation,
-                            21.5f) ? 1 : 0,
-            numeric_current(harness_stub_clock_weather_humidity_generation,
-                            40.0f) ? 1 : 0);
+report();
+set_condition("sunny");
+report();
 return 0;
 """
         result = run_snippets(*snippets, prelude=prelude, main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '4444 1111 -1-1-1-1 0000')
+        self.assertEqual(result.stdout.strip(),
+                         '4444 111\n-1444 000\n4444 111')
 
 
 if __name__ == '__main__':

@@ -1,44 +1,5 @@
-# Used when no private heartbeat entity is set. HA liveness then comes from the
-# native API client itself: losing the last state-subscribed client marks cached
-# HA values stale. A generic API login is not enough to restore them, because
-# ESPHome fires the connect hook before state subscriptions are installed.
+# Used when no private heartbeat entity is set. HA liveness comes from the
+# qualified client lifecycle in packages/ha-availability.yaml; no extra API
+# hooks are needed here.
 
-api:
-  on_client_connected:
-    then:
-    - script.execute: ha_api_availability_recheck
-  on_client_disconnected:
-    then:
-    - lambda: |-
-        // API client disconnected: log-only clients must not invalidate HA
-        // data, so check for another client with a state subscription.
-        id(ha_availability_changed) = false;
-        if (global_api_server != nullptr &&
-            !global_api_server->is_connected_with_state_subscription() &&
-            id(ha_source_connected)) {
-          id(ha_source_connected) = false;
-          id(ha_source_gap_pending) = true;
-          id(ha_source_generation)++;
-          id(ha_availability_changed) = true;
-          for (auto &callback : id(ha_source_lost_callbacks))
-            callback();
-        }
-    - script.execute:
-        id: ha_availability_refresh
-        changed: !lambda return id(ha_availability_changed);
-
-script:
-- id: ha_api_availability_recheck
-  # Delay once so the API client's state subscriptions are installed before
-  # deciding that HA itself has returned.
-  mode: restart
-  then:
-  - delay: 1s
-  - if:
-      condition:
-        lambda: |-
-          // state-subscribed API client is present; a generic login is not.
-          return global_api_server != nullptr &&
-                 global_api_server->is_connected_with_state_subscription();
-      then:
-      - script.execute: ha_source_recovered
+substitutions: {}

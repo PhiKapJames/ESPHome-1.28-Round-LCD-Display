@@ -14,14 +14,14 @@ binary_sensor:
         id: camera_detection_state
         source_entity: ${camera_entity}
         detection_mask: !lambda |-
-          return id(camera_current_detector_mask)(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+          return id(camera_current_detector_mask)(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
   on_release:
     then:
     - script.execute:
         id: camera_detection_state
         source_entity: ${camera_entity}
         detection_mask: !lambda |-
-          return id(camera_current_detector_mask)(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+          return id(camera_current_detector_mask)(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
 
 text_sensor:
 - platform: homeassistant
@@ -59,7 +59,7 @@ text_sensor:
             if (!valid && id(camera_alert_active) &&
                      !id(camera_alert_is_override) &&
                      id(camera_active_max_hold_ms) == 0 &&
-                     id(camera_active_entity) == ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })())
+                     id(camera_active_entity) == ([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })())
               id(camera_detector_state_${camera_id}_${trigger_code}) = false;
             id(camera_detector_raw_prev_${camera_id}_${trigger_code}) = state;
             return on && !previous.empty() && previous != "on";
@@ -72,7 +72,7 @@ text_sensor:
         id: camera_detection_state
         source_entity: ${camera_entity}
         detection_mask: !lambda |-
-          return id(camera_current_detector_mask)(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+          return id(camera_current_detector_mask)(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
 
 globals:
 - id: camera_detector_state_${camera_id}_${trigger_code}
@@ -100,7 +100,7 @@ esphome:
         // Register a live state reader instead of publishing press/release
         // values into the queue. This also covers a detector already ON at
         // boot, whose initial raw callback is intentionally suppressed.
-        id(camera_detector_source_entities).push_back(([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
+        id(camera_detector_source_entities).push_back(([]() -> const char * { static_assert(${'false' if '\x00' in (camera_entity | string) else 'true'}, "camera_entity must not contain U+0000"); static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })());
         id(camera_detector_state_callbacks).push_back([](){
           return id(camera_detector_state_${camera_id}_${trigger_code})
                      ? (1 << (${trigger_code} - 1)) : 0;

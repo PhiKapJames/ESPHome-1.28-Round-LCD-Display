@@ -17,6 +17,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import cpp_harness as h  # noqa: E402
+import test_junior_review as junior  # noqa: E402
 
 INCLUDES = ('cstdio', 'cstdint', 'cmath', 'string', 'vector', 'functional')
 MULTI_CAMERA = HERE.parent / 'esp32-c3-multi-camera.yaml'
@@ -37,6 +38,12 @@ def run_snippets(*snippets, prelude='', main_body,
     )
 
 
+def ha_prelude():
+    probe = junior.HaSessionTest()
+    hooks = junior.HaSessionTest._shared(probe)
+    return junior.HaSessionTest._prelude(probe, hooks)
+
+
 class DetectorHealthTest(unittest.TestCase):
     """A cached ON is not enough when its detector source stopped reporting."""
 
@@ -48,6 +55,8 @@ class DetectorHealthTest(unittest.TestCase):
     def test_unhealthy_cached_on_is_not_admitted(self):
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
 #define ESP_LOGI(...) ((void)0)
 static uint32_t harness_millis = 20000;
 static uint32_t millis() { return harness_millis; }
@@ -97,6 +106,8 @@ return 0;
         body = boot[start:boot.index('});', start)]
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
 static bool harness_stub_camera_alert_active = true;
 static bool harness_stub_camera_alert_is_override = false;
 static int32_t harness_stub_camera_active_max_hold_ms = 45000;
@@ -124,137 +135,76 @@ return 0;
 class AvailabilityGapTest(unittest.TestCase):
     """Every detected HA gap runs camera cleanup exactly once."""
 
+    def _run(self, main):
+        result = h.run_lambda(
+            '// hooks live in the prelude', includes=INCLUDES,
+            prelude=ha_prelude(), signature='void harness_body()',
+            main_body=main)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
     def test_heartbeat_timeout_notifies_camera_cleanup(self):
-        config = h.expand_fixture(HEARTBEAT)
-        timeout = h.find_lambda(config, marker='id(ha_source_connected) = false')
-        prelude = """\
-#define id(name) harness_stub_##name
-static bool harness_stub_ha_source_connected = true;
-static bool harness_stub_ha_source_gap_pending = false;
-static int harness_stub_ha_source_generation = 4;
-static bool harness_stub_ha_availability_changed = false;
-static int callbacks_run = 0;
-static std::vector<std::function<void()>>
-    harness_stub_ha_source_lost_callbacks{
-        []() { callbacks_run++; }};
-"""
         main = """\
-harness_body();
+on_connect("Home Assistant 2026.11.0", "127.0.0.1");
+heartbeat_timeout();
 std::printf("%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
-            callbacks_run);
+            harness_stub_lost_count);
 return 0;
 """
-        result = h.run_lambda(timeout, includes=INCLUDES, prelude=prelude,
-                              signature='void harness_body()', main_body=main)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '01')
+        self.assertEqual(self._run(main), '01')
 
     def test_api_disconnect_notifies_camera_cleanup(self):
-        config = h.expand_fixture(NO_HEARTBEAT)
-        disconnect = h.find_lambda(config, marker='API client disconnected')
-        prelude = """\
-#define id(name) harness_stub_##name
-struct ApiServerStub {
-  bool is_connected_with_state_subscription() const {
-    return state_subscription;
-  }
-  bool state_subscription = false;
-};
-static ApiServerStub harness_stub_global_api_server;
-#define global_api_server (&harness_stub_global_api_server)
-static bool harness_stub_ha_source_connected = true;
-static bool harness_stub_ha_source_gap_pending = false;
-static int harness_stub_ha_source_generation = 4;
-static bool harness_stub_ha_availability_changed = false;
-static int callbacks_run = 0;
-static std::vector<std::function<void()>>
-    harness_stub_ha_source_lost_callbacks{
-        []() { callbacks_run++; }};
-"""
         main = """\
-harness_body();
+on_connect("Home Assistant 2026.11.0", "127.0.0.1");
+on_disconnect("Home Assistant 2026.11.0", "127.0.0.1");
 std::printf("%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
-            callbacks_run);
+            harness_stub_lost_count);
 return 0;
 """
-        result = h.run_lambda(disconnect, includes=INCLUDES, prelude=prelude,
-                              signature='void harness_body()', main_body=main)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '01')
+        self.assertEqual(self._run(main), '01')
 
     def test_log_only_client_churn_does_not_split_one_gap(self):
-        config = h.expand_fixture(NO_HEARTBEAT)
-        disconnect = h.find_lambda(config, marker='API client disconnected')
-        recheck = h.find_lambda(
-            config, marker='state-subscribed API client is present')
-        recovery = h.find_lambda(config, marker='!id(ha_source_connected)')
-        prelude = """\
-#define id(name) harness_stub_##name
-struct ApiServerStub {
-  bool is_connected_with_state_subscription() const {
-    return state_subscription;
-  }
-  bool state_subscription = false;
-};
-static ApiServerStub harness_stub_global_api_server;
-#define global_api_server (&harness_stub_global_api_server)
-static bool harness_stub_ha_source_connected = true;
-static bool harness_stub_ha_source_gap_pending = false;
-static int harness_stub_ha_source_generation = 4;
-static bool harness_stub_ha_availability_changed = false;
-static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks;
-"""
-        snippets = (
-            f"void disconnect_step() {{\n{disconnect}\n}}",
-            f"bool connect_step() {{\n{recheck}\n}}",
-            f"bool recheck_step() {{\n{recheck}\n}}",
-            f"void recovery_step() {{\n{recovery}\n}}",
-        )
         main = """\
-disconnect_step();
-connect_step();
-disconnect_step();
+const std::string ha = "Home Assistant 2026.11.0";
+const std::string logger = "ESPHome Device Builder";
+const std::string address = "127.0.0.1";
+on_connect(ha, address);
+on_disconnect(ha, address);
+on_connect(logger, address);
+on_disconnect(logger, address);
 std::printf("%d%d ", harness_stub_ha_source_connected ? 1 : 0,
             harness_stub_ha_source_generation);
-harness_stub_global_api_server.state_subscription = true;
-if (recheck_step()) recovery_step();
+on_connect(ha, address);
 std::printf("%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
             harness_stub_ha_source_generation);
 return 0;
 """
-        result = run_snippets(*snippets, prelude=prelude, main_body=main)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '05 15')
+        self.assertEqual(self._run(main), '05 15')
 
     def test_same_value_heartbeat_replay_restores_liveness(self):
-        config = h.expand_fixture(HEARTBEAT)
-        timeout = h.find_lambda(config, marker='id(ha_source_connected) = false')
-        recovery = h.find_lambda(config, marker='!id(ha_source_connected)')
-        text = h.find_lambda(config, marker='Heartbeat text state is authoritative')
-        prelude = """\
-#define id(name) harness_stub_##name
-static bool harness_stub_ha_source_connected = true;
-static bool harness_stub_ha_source_gap_pending = false;
-static int harness_stub_ha_source_generation = 7;
-static bool harness_stub_ha_availability_changed = false;
-static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks;
-static std::string harness_stub_ha_heartbeat_raw_prev;
+        text = h.find_lambda(
+            h.expand_fixture(HEARTBEAT),
+            marker='Heartbeat text state is authoritative')
+        prelude = ha_prelude() + f"""
+bool text_step(const std::string &x) {{
+{text}
+}}
 """
-        snippets = (
-            f"void timeout_step() {{\n{timeout}\n}}",
-            f"void recovery_step() {{\n{recovery}\n}}",
-            f"bool text_step(const std::string &x) {{\n{text}\n}}",
-        )
         main = """\
-timeout_step();
-if (text_step("off")) recovery_step();
-std::printf("%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
-            harness_stub_ha_source_generation);
+on_connect("Home Assistant 2026.11.0", "127.0.0.1");
+heartbeat_timeout();
+std::printf("%d ", harness_stub_ha_value_current(4, 21.5f) ? 1 : 0);
+if (text_step("off")) recover();
+std::printf("%d%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
+            harness_stub_ha_source_generation,
+            harness_stub_ha_value_current(4, 21.5f) ? 1 : 0);
 return 0;
 """
-        result = run_snippets(*snippets, prelude=prelude, main_body=main)
+        result = h.run_lambda(
+            '// hooks live in the prelude', includes=INCLUDES,
+            prelude=prelude, signature='void harness_body()', main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '18')
+        self.assertEqual(result.stdout.strip(), '0 141')
 
 
 class DurationWrapTest(unittest.TestCase):
@@ -282,6 +232,8 @@ class DurationWrapTest(unittest.TestCase):
     def test_wrapped_values_fail_compile(self):
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
 static uint32_t harness_millis = 0;
 static uint32_t millis() { return harness_millis; }
 #define ESP_LOGI(...) ((void)0)
@@ -328,6 +280,8 @@ return harness_body("camera.example_camera", "test", false, 0, 0) ? 0 : 0;
     def test_camera_source_wide_values_fail_compile(self):
         source_prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
 static uint32_t harness_millis = 5000;
 static uint32_t millis() { return harness_millis; }
 static bool harness_stub_display_initialized = true;
@@ -374,6 +328,8 @@ class HostPreviewTest(unittest.TestCase):
             cfg, marker='Render the shared clock page exactly like firmware does.')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
 static int harness_stub_ha_source_generation = 4;
 static std::string harness_stub_clock_weather_condition_value;
 static std::string harness_stub_clock_weather_temperature_unit_value;
@@ -409,32 +365,92 @@ class AlertRefreshDeadlineTest(unittest.TestCase):
         return h.expand_fixture(
             MULTI_CAMERA, {'camera_refresh_interval_ms': '5000'})
 
-    def test_hold_start_precedes_refresh_start(self):
-        alert = next(
-            script for script in self.config()['script']
-            if script.get('id') == 'camera_alert')
-        def flatten(items):
-            for step in items:
-                yield step
-                for block in (step, step.get('if') or {}):
-                    for key in ('then', 'else'):
-                        if isinstance(block.get(key), list):
-                            yield from flatten(block[key])
-        steps = list(flatten(alert['then']))
-        hold_index = next(
-            index for index, step in enumerate(steps)
-            if isinstance(step.get('lambda'), str)
-            and 'id(camera_hold_started_ms) = millis();' in step['lambda'])
-        refresh_index = next(
-            index for index, step in enumerate(steps)
-            if step.get('script.execute') == 'camera_refresh_loop')
-        self.assertLess(hold_index, refresh_index)
+    def test_frame_acceptance_starts_hold_clock(self):
+        bodies = [
+            value for value in h.check_project.all_strings(self.config())
+            if 'const bool first_frame = id(camera_snapshot_active_slot) == 0;'
+            in value and 'get_width()' in value
+        ]
+        self.assertEqual(len(bodies), 2)
+        prelude = """\
+#define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+#define ESP_LOGI(...) ((void)0)
+#define ESP_LOGW(...) ((void)0)
+#define ESP_LOGD(...) ((void)0)
+#define MALLOC_CAP_8BIT 0
+extern "C" unsigned heap_caps_get_free_size(unsigned) { return 200000; }
+extern "C" unsigned heap_caps_get_largest_free_block(unsigned) {
+  return 100000;
+}
+static uint32_t harness_millis = 0;
+static uint32_t millis() { return harness_millis; }
+static bool cached = false;
+static bool harness_stub_camera_alert_active = true;
+struct SwitchStub { bool state; };
+static SwitchStub harness_stub_lcd_backlight_switch{true};
+static int harness_stub_camera_snapshot_pending_slot = 1;
+static int harness_stub_camera_snapshot_active_slot = 0;
+static int harness_stub_camera_alert_phase = 0;
+struct TextStub { void publish_state(const std::string &) {} };
+static TextStub harness_stub_camera_alert_status;
+static std::string harness_stub_camera_active_status_label = "test";
+static uint32_t harness_stub_camera_hold_started_ms = 0;
+static bool harness_stub_camera_hold_start_valid = false;
+static std::function<bool()> harness_stub_camera_hold_cap_reached =
+    []() { return false; };
+struct ImageStub {
+  int get_width() { return 200; }
+  int get_height() { return 112; }
+};
+static ImageStub harness_stub_camera_snapshot;
+static ImageStub harness_stub_camera_snapshot_next;
+"""
+        snippets = (
+            f"void slot1() {{\n{bodies[0]}\n}}",
+            f"void slot2() {{\n{bodies[1]}\n}}",
+        )
+        main = """\
+harness_millis = 1000;
+slot1();
+std::printf("%u%d%d ", harness_stub_camera_hold_started_ms,
+            harness_stub_camera_hold_start_valid ? 1 : 0,
+            harness_stub_camera_snapshot_active_slot);
+harness_millis = 6000;
+harness_stub_camera_snapshot_pending_slot = 2;
+slot2();
+std::printf("%u%d%d ", harness_stub_camera_hold_started_ms,
+            harness_stub_camera_hold_start_valid ? 1 : 0,
+            harness_stub_camera_snapshot_active_slot);
+harness_millis = 9000;
+harness_stub_camera_snapshot_pending_slot = 1;
+harness_stub_camera_snapshot_active_slot = 0;
+cached = true;
+slot1();
+std::printf("%u%d%d ", harness_stub_camera_hold_started_ms,
+            harness_stub_camera_hold_start_valid ? 1 : 0,
+            harness_stub_camera_alert_phase);
+harness_millis = 0;
+cached = false;
+harness_stub_camera_snapshot_pending_slot = 1;
+slot1();
+std::printf("%u%d%d\\n", harness_stub_camera_hold_started_ms,
+            harness_stub_camera_hold_start_valid ? 1 : 0,
+            harness_stub_camera_alert_phase);
+return 0;
+"""
+        result = run_snippets(*snippets, prelude=prelude, main_body=main)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '100011 100012 100014 013')
 
     def test_late_frame_is_not_promoted(self):
         body = h.find_lambda(
             self.config(), marker='Camera refresh returned no fresh image')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
 #define ESP_LOGD(...) ((void)0)
@@ -456,6 +472,10 @@ static int harness_stub_camera_alert_phase = 1;
 struct TextStub { void publish_state(const std::string &) {} };
 static TextStub harness_stub_camera_alert_status;
 static std::string harness_stub_camera_active_status_label = "test";
+static uint32_t harness_stub_camera_hold_started_ms = 0;
+static bool harness_stub_camera_hold_start_valid = false;
+static uint32_t harness_millis = 0;
+static uint32_t millis() { return harness_millis; }
 extern "C" unsigned heap_caps_get_free_size(unsigned) { return 200000; }
 extern "C" unsigned heap_caps_get_largest_free_block(unsigned) { return 100000; }
 """
@@ -480,6 +500,8 @@ class CameraPageProfileTest(unittest.TestCase):
             marker='id(rotation_camera_phase_camera_front) != 2')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
 struct SwitchStub { bool state; };
 static SwitchStub harness_stub_lcd_backlight_switch{true};
 struct DisplayStub {
@@ -516,7 +538,7 @@ return 0;
 
 
 class WeatherUnavailableTest(unittest.TestCase):
-    """An unavailable condition invalidates cached weather attributes too."""
+    """An unavailable condition hides but preserves cached attributes."""
 
     def test_condition_only_unavailable_hides_metrics(self):
         cfg = h.expand_fixture(WEATHER)
@@ -524,6 +546,8 @@ class WeatherUnavailableTest(unittest.TestCase):
             cfg, marker='id(clock_weather_condition_value) = x;')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
 static bool harness_stub_ha_source_connected = true;
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = false;
@@ -550,7 +574,7 @@ return 0;
                               signature='void harness_body(const std::string &x)',
                               main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '-1-1-1-1')
+        self.assertEqual(result.stdout.strip(), '-1444')
 
 
 if __name__ == '__main__':

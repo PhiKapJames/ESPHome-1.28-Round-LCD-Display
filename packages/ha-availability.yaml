@@ -2,35 +2,94 @@
 #
 # Entity state alone cannot distinguish a disconnected HA source from a stale
 # cached reading: ESPHome does not clear sensor states when the API client
-# disappears, and any API client (including log clients with state
-# subscriptions) can look "connected". A private heartbeat entity is therefore
-# optional but recommended: set ha_heartbeat_entity in the private device YAML
-# to a binary_sensor.* that HA updates periodically. Real entity mappings never
-# belong in this public package.
+# disappears. Availability is therefore tied to the authenticated HA client's
+# connect/disconnect lifecycle, identified by client_info rather than by any
+# state-subscribed client: ESPHome's log viewer subscribes to states too.
+# Real entity mappings never belong in this public package.
 
 substitutions:
   ha_heartbeat_entity: ''
-  ha_heartbeat_timeout: 30s
+  ha_heartbeat_timeout_ms: '30000'
+  # HA reports its client name as "Home Assistant <version>". Matching the
+  # stable prefix avoids hard-coding a release. A private device may override
+  # this if it uses another authenticated HA client.
+  ha_client_info_prefix: 'Home Assistant'
 
 packages:
   heartbeat_source: !include
     file: ${ "ha-heartbeat-source.yaml" if ha_heartbeat_entity | string | length > 0 else "ha-heartbeat-unused.yaml" }
+
+api:
+  on_client_connected:
+    then:
+    - lambda: |-
+        // Qualified HA presence is established by the authenticated login,
+        // before entity subscriptions finish. Per-value generations still hide
+        // old-session data until fresh values arrive.
+        if (!id(ha_client_qualified)(client_info, client_address))
+          return;
+        const std::string key = client_info + "\n" + client_address;
+        for (const auto &existing : id(ha_qualified_clients))
+          if (existing == key)
+            return;
+        id(ha_qualified_clients).push_back(key);
+    - script.execute: ha_source_recovered
+  on_client_disconnected:
+    then:
+    - lambda: |-
+        const std::string key = client_info + "\n" + client_address;
+        bool qualified_client_removed = false;
+        for (size_t i = 0; i < id(ha_qualified_clients).size(); i++) {
+          if (id(ha_qualified_clients)[i] == key) {
+            id(ha_qualified_clients).erase(
+                id(ha_qualified_clients).begin() + i);
+            qualified_client_removed = true;
+            break;
+          }
+        }
+        // Only the final HA session ends availability. Log clients and
+        // duplicate HA connections do not keep stale values current.
+        if (!qualified_client_removed || !id(ha_qualified_clients).empty())
+          return;
+        id(ha_source_connected) = false;
+        id(ha_source_gap_pending) = true;
+        id(ha_source_generation)++;
+        id(ha_availability_changed) = true;
+        for (auto &callback : id(ha_source_lost_callbacks))
+          callback();
+    - script.execute:
+        id: ha_availability_refresh
+        changed: !lambda return id(ha_availability_changed);
 
 globals:
 - id: ha_source_connected
   type: bool
   restore_value: false
   initial_value: 'true'
+# Incremented only when the HA session actually changes. A temporary heartbeat
+# lapse hides values without invalidating unchanged same-session readings.
 - id: ha_source_generation
   type: int
   restore_value: false
   initial_value: '0'
-# Set when a gap has already advanced the generation. Recovery must not advance
-# it a second time, or readings received during the gap stay stale forever.
+# Set when a session gap has already advanced the generation. Recovery must not
+# advance it a second time, or readings received during the gap stay stale.
 - id: ha_source_gap_pending
   type: bool
   restore_value: false
   initial_value: 'false'
+- id: ha_heartbeat_lapsed
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: ha_qualified_clients
+  type: std::vector<std::string>
+  restore_value: false
+  initial_value: 'std::vector<std::string>{}'
+- id: ha_client_qualified
+  type: std::function<bool(const std::string &, const std::string &)>
+  restore_value: false
+  initial_value: "[](const std::string &client_info, const std::string &client_address) -> bool { (void) client_address; static const std::string prefix = []() { static_assert(${'false' if '\x00' in (ha_client_info_prefix | string) else 'true'}, \"ha_client_info_prefix must not contain U+0000\"); static const unsigned char bytes[] = ${ ((ha_client_info_prefix.encode('utf-8') | list) + [0]) | tojson | replace('[', '\\x7b') | replace(']', '\\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return client_info.compare(0, prefix.size(), prefix) == 0; }"
 # Optional camera alerts register cleanup here; the shared availability layer
 # stays usable in profiles that have no camera package.
 - id: ha_source_lost_callbacks
@@ -44,7 +103,7 @@ globals:
 - id: ha_value_current
   type: std::function<bool(int, float)>
   restore_value: false
-  # A reading is current only if it arrived from the present HA connection.
+  # A reading is current only if it arrived from the present HA session.
   initial_value: '[](int generation, float value) -> bool { return std::isfinite(value) && id(ha_source_connected) && generation == id(ha_source_generation); }'
 - id: ha_text_current
   type: std::function<bool(int, const std::string &)>
@@ -53,14 +112,24 @@ globals:
 
 script:
 - id: ha_source_recovered
-  # One generation step per gap, whether the gap was detected by heartbeat or
-  # by qualified API client disconnect. Generic logins never call this.
+  # One generation step per session gap. A heartbeat lapse only clears its own
+  # visibility flag while the verified HA session remains uninterrupted.
   then:
   - lambda: |-
       id(ha_availability_changed) = false;
+      const bool qualified = !id(ha_qualified_clients).empty();
+      const bool lapsed = id(ha_heartbeat_lapsed);
+      if (!qualified)
+        return;
+      if (lapsed) {
+        id(ha_heartbeat_lapsed) = false;
+        id(ha_availability_changed) = true;
+      }
       if (!id(ha_source_connected)) {
         id(ha_source_connected) = true;
-        if (!id(ha_source_gap_pending))
+        // A lapsed heartbeat did not change sessions; only a logged session
+        // gap advances the generation.
+        if (!lapsed && !id(ha_source_gap_pending))
           id(ha_source_generation)++;
         id(ha_source_gap_pending) = false;
         id(ha_availability_changed) = true;
@@ -86,15 +155,19 @@ script:
 - id: ha_heartbeat_timeout
   mode: restart
   then:
-  - delay: ${ha_heartbeat_timeout}
+  - delay: !lambda |-
+      static constexpr long long ha_heartbeat_timeout_ms_raw = ${ (ha_heartbeat_timeout_ms | int) if ((ha_heartbeat_timeout_ms | string) == ((ha_heartbeat_timeout_ms | int) | string)) and (ha_heartbeat_timeout_ms | int) >= 1 and (ha_heartbeat_timeout_ms | int) <= 2147483647 else -1 };
+      static_assert(ha_heartbeat_timeout_ms_raw >= 1 &&
+                    ha_heartbeat_timeout_ms_raw <= 2147483647LL,
+                    "ha_heartbeat_timeout_ms must be 1..2147483647");
+      return static_cast<uint32_t>(ha_heartbeat_timeout_ms_raw);
   - if:
       condition:
         lambda: return id(ha_source_connected);
       then:
       - lambda: |-
           id(ha_source_connected) = false;
-          id(ha_source_gap_pending) = true;
-          id(ha_source_generation)++;
+          id(ha_heartbeat_lapsed) = true;
           id(ha_availability_changed) = true;
           for (auto &callback : id(ha_source_lost_callbacks))
             callback();

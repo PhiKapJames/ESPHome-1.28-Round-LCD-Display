@@ -22,6 +22,9 @@ PUBLIC_TEXT_FIXTURE = HERE / 'fixtures' / 'public-text.yaml'
 
 REGISTRATION_STUBS = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static std::vector<int> harness_stub_rotation_pages;
 static std::vector<uint32_t> harness_stub_rotation_durations;
 static std::vector<int> harness_stub_rotation_orders;
@@ -107,6 +110,9 @@ return 0;
         config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-camera.yaml')
         body = h.find_lambda(config, marker='Reconcile detector state at execution time.')
         prelude = h.DEFAULT_PRELUDE + """\
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_display_initialized = true;
 static bool harness_stub_camera_alert_active = false;
 struct SwitchStub { bool state; };
@@ -169,6 +175,9 @@ auto stamp_cooldown = [&]() {{
 if (accepted()) stamp_cooldown();
 """
         prelude = h.DEFAULT_PRELUDE + """\
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_display_initialized = true;
 static bool harness_stub_camera_alert_active = false;
 struct SwitchStub { bool state; };
@@ -229,11 +238,13 @@ class AutomaticHoldTest(unittest.TestCase):
         cls.config = h.expand_fixture(
             ROOT / 'tests' / 'esp32-c3-multi-camera.yaml')
         cls.condition = h.find_lambda(cls.config, marker='constexpr uint32_t minimum')
-        cls.timeout = h.find_lambda(cls.config, marker='SCHEDULER_DONT_RUN')
         cls.prelude = """\
 static uint32_t harness_millis = 0;
 uint32_t millis() { return harness_millis; }
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_camera_alert_active = true;
 static bool harness_stub_camera_detection_clear_ready = false;
 static uint32_t harness_stub_camera_hold_started_ms = 0;
@@ -276,20 +287,22 @@ return 0;
         # minimum + clear satisfied; rollover before/after the maximum.
         self.assertEqual(result.stdout.strip(), '0011101')
 
-    def test_timeout_uses_sentinel_when_no_cap_is_configured(self):
-        main = """\
-max_hold_ms = 5000;
-std::printf("%u ", harness_body());
-max_hold_ms = 0;
-std::printf("%u\\n", harness_body());
-return 0;
-"""
-        result = h.run_lambda(self.timeout, includes=INCLUDES,
-                              prelude=self.prelude,
-                              signature='uint32_t harness_body()',
-                              main_body=main)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '5000 4294967295')
+    def test_uncapped_wait_has_no_timeout(self):
+        def flatten(items):
+            for step in items:
+                yield step
+                for block in (step, step.get('if') or {}):
+                    for key in ('then', 'else'):
+                        if isinstance(block.get(key), list):
+                            yield from flatten(block[key])
+
+        alert = next(script for script in self.config['script']
+                     if script.get('id') == 'camera_alert')
+        waits = [step for step in flatten(alert['then'])
+                 if 'wait_until' in step
+                 and 'min_hold_ms_raw' in str(step['wait_until'])]
+        self.assertEqual(len(waits), 1)
+        self.assertNotIn('timeout', waits[0]['wait_until'])
 
 
 class DurationGuardTest(unittest.TestCase):
@@ -333,6 +346,9 @@ return 0;
                     '    static_cast<size_t>(index) < id(rotation_exit_callbacks).size() &&'))
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_normal_is_clock = false;
 static int harness_stub_normal_page = 0;
 static uint32_t harness_stub_normal_remaining_ms = 0;
@@ -373,6 +389,9 @@ class HaAvailabilityTest(unittest.TestCase):
             ROOT / 'tests' / 'esp32-c3-one-metric.yaml')
         cls.prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_ha_source_connected = true;
 static int harness_stub_ha_source_generation = 4;
 """ + h.DEFAULT_PRELUDE
@@ -425,6 +444,9 @@ return 0;
             config, marker='id(clock_weather_condition_value) = x;')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static std::string harness_stub_clock_weather_condition_value = "old";
 static int harness_stub_clock_weather_condition_generation = -1;
 static std::string harness_stub_clock_weather_temperature_unit_value = "°F";
@@ -455,13 +477,18 @@ return 0;
                               signature='void harness_body(const std::string &x)',
                               main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), 'sunny 4 1 unavailable -1 1 -1-1-1')
+        # The condition no longer erases same-session attribute generations;
+        # the parent gate hides the metrics until the condition returns.
+        self.assertEqual(result.stdout.strip(), 'sunny 4 1 unavailable -1 1 444')
 
     def test_heartbeat_timeout_is_armed_at_boot(self):
         config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-one-metric.yaml')
         body = h.find_lambda(config, marker='Arm the heartbeat timeout at boot')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 struct ScriptStub { void execute() { executed++; } int executed = 0; };
 static ScriptStub harness_stub_ha_heartbeat_timeout;
 """
@@ -474,13 +501,21 @@ static ScriptStub harness_stub_ha_heartbeat_timeout;
         self.assertEqual(result.stdout.strip(), '1')
 
     def test_heartbeat_reconnect_restores_liveness_without_second_bump(self):
-        body = h.find_lambda(self.config, marker='if (!id(ha_source_connected))')
+        body = h.find_lambda(self.config, marker='const bool qualified =')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_ha_source_connected = false;
 static bool harness_stub_ha_source_gap_pending = false;
+static bool harness_stub_ha_heartbeat_lapsed = true;
+static std::vector<std::string> harness_stub_ha_qualified_clients{
+    "Home Assistant 2026.11.0\\n10.9.8.7"};
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = true;
+struct RefreshStub { void execute(bool) {} };
+static RefreshStub harness_stub_ha_availability_refresh;
 """
         main = """\
 auto report = [&]() {
@@ -488,25 +523,30 @@ auto report = [&]() {
               harness_stub_ha_source_generation,
               harness_stub_ha_availability_changed ? 1 : 0);
 };
-harness_body(true); report();
-harness_body(true); report();
+harness_body(); report();
+harness_body(); report();
 harness_stub_ha_source_connected = false;
 harness_stub_ha_source_gap_pending = true;
-harness_body(false); report();
+harness_stub_ha_heartbeat_lapsed = false;
+harness_stub_ha_source_generation = 5;  // disconnect already advanced it
+harness_body(); report();
 std::printf("\\n");
 return 0;
 """
         result = h.run_lambda(body, includes=INCLUDES, prelude=prelude,
-                              signature='void harness_body(bool x)',
+                              signature='void harness_body()',
                               main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '151 150 151')
+        self.assertEqual(result.stdout.strip(), '141 140 151')
 
     def test_availability_redraw_respects_backlight_and_camera_alert(self):
         body = h.find_lambda(
             self.config, marker='return !id(camera_alert_active) &&')
         prelude = """\
 #define id(name) harness_stub_##name
+static std::vector<std::string> harness_stub_camera_pending_auto_sources;
+static int harness_stub_camera_alert_outstanding = 0;
+static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_camera_alert_active = false;
 struct SwitchStub { bool state; };
 static SwitchStub harness_stub_lcd_backlight_switch{true};
@@ -529,6 +569,39 @@ return 0;
 
 class PublicTextEncodingTest(unittest.TestCase):
     """Fix 5: public substitutions are safe inside generated C++ strings."""
+
+    def test_nul_in_public_text_is_rejected_at_expansion(self):
+        with self.subTest(key='page_label'):
+            config = h.expand_fixture(
+                PUBLIC_TEXT_FIXTURE, {'page_label': 'A\x00B'})
+            body = h.find_lambda(
+                config, marker='static constexpr long long duration_ms')
+            with self.assertRaises(h.HarnessError) as raised:
+                h.run_lambda(
+                    body, includes=INCLUDES,
+                    prelude=h.DEFAULT_PRELUDE + REGISTRATION_STUBS,
+                    signature='void harness_body()',
+                    main_body='harness_body(); return 0;')
+            self.assertIn('page_label', str(raised.exception))
+
+        with self.subTest(key='page_suffix'):
+            config = h.expand_fixture(
+                PUBLIC_TEXT_FIXTURE, {'page_suffix': '°\x00C'})
+            renderer = h.find_lambda(
+                config, marker='snprintf(value_text, sizeof(value_text), "%.*f%s"')
+            statement = re.search(
+                r'snprintf\(value_text, sizeof\(value_text\), "%\.\*f%s",'
+                r'.*?text\.c_str\(\); \}\)\(\)\);',
+                renderer, re.S)
+            self.assertIsNotNone(statement)
+            body = ('char value_text[32];\n'
+                    'const float value = 22.5f;\n'
+                    f'{statement.group(0)}\n')
+            with self.assertRaises(h.HarnessError) as raised:
+                h.run_lambda(
+                    body, includes=INCLUDES, signature='void harness_body()',
+                    main_body='harness_body(); return 0;')
+            self.assertIn('page_suffix', str(raised.exception))
 
     def test_page_label_survives_quotes_backslashes_apostrophes_unicode_and_tab(self):
         config = h.expand_fixture(PUBLIC_TEXT_FIXTURE)
