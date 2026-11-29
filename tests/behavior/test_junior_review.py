@@ -128,27 +128,32 @@ class HaSessionTest(unittest.TestCase):
     def _shared(self):
         config = h.expand_fixture(NO_HEARTBEAT)
         api = config['api']
+        connect_step = api['on_client_connected']['then'][0]['if']
         return (
-            api['on_client_connected']['then'][0]['lambda'],
+            connect_step['condition']['lambda'],
+            next(step['lambda'] for step in connect_step['then']
+                 if 'lambda' in step),
             api['on_client_disconnected']['then'][0]['lambda'],
             global_value(config, 'ha_client_qualified'),
             global_value(config, 'ha_value_current'),
             script(config, 'ha_source_recovered')['then'][0]['lambda'],
-            h.find_lambda(config, marker='id(ha_heartbeat_lapsed) = true'),
+            h.find_lambda(config, marker='A heartbeat gap affects freshness'),
+            h.find_lambda(config, marker='heartbeat is the only confirmation'),
         )
 
     def _prelude(self, hooks):
-        connected, disconnected, qualified, value_current, recovered, timeout = \
-            hooks
+        (condition, connected, disconnected, qualified, value_current,
+         recovered, timeout, confirm) = hooks
         return f"""\
 #define id(name) harness_stub_##name
 static bool harness_stub_ha_source_connected = true;
 static int harness_stub_ha_source_generation = 4;
-static bool harness_stub_ha_source_gap_pending = false;
 static bool harness_stub_ha_heartbeat_lapsed = false;
+static bool harness_stub_ha_heartbeat_enabled = false;
 static std::vector<std::string> harness_stub_ha_qualified_clients;
 static bool harness_stub_ha_availability_changed = false;
 static int harness_stub_lost_count = 0;
+static int harness_stub_recovered_count = 0;
 static int harness_stub_refresh_count = 0;
 void recover();
 static std::function<bool(int, float)> harness_stub_ha_value_current =
@@ -157,12 +162,23 @@ static std::function<bool(const std::string &, const std::string &)>
     harness_stub_ha_client_qualified = {qualified};
 static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks{{
     []() {{ harness_stub_lost_count++; }}}};
+static std::vector<std::function<void()>>
+    harness_stub_ha_source_recovered_callbacks{{
+        []() {{ harness_stub_recovered_count++; }}}};
 struct PlainScript {{ void execute() {{ recover(); }} }};
 struct ParamScript {{ void execute(bool) {{ harness_stub_refresh_count++; }} }};
 static PlainScript harness_stub_ha_source_recovered;
 static ParamScript harness_stub_ha_availability_refresh;
-void on_connect(std::string client_info, std::string client_address) {{
+bool qualified_client(std::string client_info, std::string client_address) {{
+{condition}
+}}
+void register_client(std::string client_info, std::string client_address) {{
 {connected}
+}}
+void on_connect(std::string client_info, std::string client_address) {{
+  if (!qualified_client(client_info, client_address))
+    return;
+  register_client(client_info, client_address);
   recover();
 }}
 void on_disconnect(std::string client_info, std::string client_address) {{
@@ -170,6 +186,9 @@ void on_disconnect(std::string client_info, std::string client_address) {{
 }}
 void recover() {{
 {recovered}
+}}
+void confirm() {{
+{confirm}
 }}
 void heartbeat_timeout() {{
 {timeout}
@@ -234,6 +253,7 @@ heartbeat_timeout();
 std::printf("%d%d%d ", harness_stub_ha_source_connected ? 1 : 0,
             harness_stub_ha_source_generation,
             harness_stub_ha_value_current(4, 21.5f) ? 1 : 0);
+confirm();
 recover();
 std::printf("%d%d%d ", harness_stub_ha_source_connected ? 1 : 0,
             harness_stub_ha_source_generation,

@@ -1,8 +1,8 @@
 # Optional HA liveness heartbeat. Include only when ha_heartbeat_entity is set
 # in the private device YAML. Any received state restarts the timeout and
-# proves liveness; a gap starts a new source generation exactly once. The text
-# subscription also accepts a same-value replay, which binary on_state can
-# deduplicate after a reconnect.
+# proves liveness; a gap only hides values without changing session identity.
+# The text subscription also accepts a same-value replay, which binary
+# on_state can deduplicate after a reconnect.
 
 esphome:
   on_boot:
@@ -21,6 +21,7 @@ binary_sensor:
   trigger_on_initial_state: true
   on_state:
     then:
+    - script.execute: ha_heartbeat_confirm
     - script.execute: ha_source_recovered
     - script.execute: ha_heartbeat_timeout
 
@@ -38,5 +39,6 @@ text_sensor:
             // binary value still proves HA delivered the heartbeat.
             return !(x.empty() || x == "unknown" || x == "unavailable");
         then:
+        - script.execute: ha_heartbeat_confirm
         - script.execute: ha_source_recovered
         - script.execute: ha_heartbeat_timeout

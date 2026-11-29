@@ -501,21 +501,54 @@ static ScriptStub harness_stub_ha_heartbeat_timeout;
         self.assertEqual(result.stdout.strip(), '1')
 
     def test_heartbeat_reconnect_restores_liveness_without_second_bump(self):
-        body = h.find_lambda(self.config, marker='const bool qualified =')
-        prelude = """\
+        connect = self.config['api']['on_client_connected']['then'][0]['if']
+        condition = connect['condition']['lambda']
+        registration = next(step['lambda'] for step in connect['then']
+                            if 'lambda' in step)
+        recovered = next(
+            step['lambda']
+            for item in self.config['script']
+            if item.get('id') == 'ha_source_recovered'
+            for step in item['then'] if 'lambda' in step)
+        confirm = h.find_lambda(
+            self.config, marker='heartbeat is the only confirmation')
+        prelude = f"""\
 #define id(name) harness_stub_##name
 static std::vector<std::string> harness_stub_camera_pending_auto_sources;
 static int harness_stub_camera_alert_outstanding = 0;
 static bool harness_stub_camera_hold_start_valid = false;
 static bool harness_stub_ha_source_connected = false;
-static bool harness_stub_ha_source_gap_pending = false;
 static bool harness_stub_ha_heartbeat_lapsed = true;
-static std::vector<std::string> harness_stub_ha_qualified_clients{
-    "Home Assistant 2026.11.0\\n10.9.8.7"};
+static std::vector<std::string> harness_stub_ha_qualified_clients{{
+    "Home Assistant 2026.11.0\\n127.0.0.1"}};
+static std::vector<std::function<void()>>
+    harness_stub_ha_source_recovered_callbacks;
+static std::function<bool(const std::string &, const std::string &)>
+    harness_stub_ha_client_qualified =
+        [](const std::string &info, const std::string &) {{
+          return info.compare(0, 14, "Home Assistant") == 0; }};
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = true;
-struct RefreshStub { void execute(bool) {} };
+struct RefreshStub {{ void execute(bool) {{}} }};
 static RefreshStub harness_stub_ha_availability_refresh;
+bool qualified(std::string client_info, std::string client_address) {{
+{condition}
+}}
+void register_client(std::string client_info, std::string client_address) {{
+{registration}
+}}
+void recover() {{
+{recovered}
+}}
+void confirm() {{
+{confirm}
+}}
+void on_connect(std::string client_info, std::string client_address) {{
+  if (!qualified(client_info, client_address))
+    return;
+  register_client(client_info, client_address);
+  recover();
+}}
 """
         main = """\
 auto report = [&]() {
@@ -523,19 +556,23 @@ auto report = [&]() {
               harness_stub_ha_source_generation,
               harness_stub_ha_availability_changed ? 1 : 0);
 };
-harness_body(); report();
-harness_body(); report();
+const std::string ha = "Home Assistant 2026.11.0";
+const std::string address = "127.0.0.1";
+confirm();  // an accepted heartbeat ends the lapse before the reconnect
+harness_body(ha, address); report();
+harness_body(ha, address); report();
 harness_stub_ha_source_connected = false;
-harness_stub_ha_source_gap_pending = true;
 harness_stub_ha_heartbeat_lapsed = false;
 harness_stub_ha_source_generation = 5;  // disconnect already advanced it
-harness_body(); report();
+harness_body(ha, address); report();
 std::printf("\\n");
 return 0;
 """
-        result = h.run_lambda(body, includes=INCLUDES, prelude=prelude,
-                              signature='void harness_body()',
-                              main_body=main)
+        result = h.run_lambda(
+            'on_connect(client_info, client_address);', includes=INCLUDES,
+            prelude=prelude,
+            signature='void harness_body(std::string client_info, std::string client_address)',
+            main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), '141 140 151')
 

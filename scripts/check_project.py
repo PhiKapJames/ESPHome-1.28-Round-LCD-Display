@@ -674,7 +674,7 @@ def test_configs():
     assert '!id(lcd_backlight_switch).state' in camera_source_raw
     assert 'id: camera_alert' in camera_source_raw
     assert 'id(camera_alert).execute(' in camera_source_raw
-    assert 'id(camera_alert_outstanding) >= ${camera_queue_max_runs}' in camera_source_raw
+    assert 'id(camera_alert_outstanding) + 1 >= ${camera_queue_max_runs}' in camera_source_raw
     assert 'id(camera_pending_auto_sources)' in camera_source_raw
     assert 'source_entity:' not in camera_source_raw
     assert 'detection_mask: !lambda' not in camera_source_raw

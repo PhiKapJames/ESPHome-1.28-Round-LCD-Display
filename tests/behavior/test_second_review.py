@@ -194,7 +194,7 @@ bool text_step(const std::string &x) {{
 on_connect("Home Assistant 2026.11.0", "127.0.0.1");
 heartbeat_timeout();
 std::printf("%d ", harness_stub_ha_value_current(4, 21.5f) ? 1 : 0);
-if (text_step("off")) recover();
+if (text_step("off")) { confirm(); recover(); }
 std::printf("%d%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
             harness_stub_ha_source_generation,
             harness_stub_ha_value_current(4, 21.5f) ? 1 : 0);

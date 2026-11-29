@@ -36,40 +36,48 @@
   `camera_clear_delay_ms` (`2000`), `camera_download_timeout_ms` (`20000`),
   `camera_error_hold_time_ms` (`4000`), and `ha_heartbeat_timeout_ms`
   (`30000`). `camera_download_timeout_ms` and `ha_heartbeat_timeout_ms` must be
-  at least 1; zero remains valid for the other three.
+  at least 1; `camera_hold_time_ms`, `camera_clear_delay_ms`, and
+  `camera_error_hold_time_ms` use `0` to release or clear immediately.
 - HA data availability now distinguishes unavailable, unknown, non-finite, and
-  stale values from current readings using source generations. Each HA gap
-  advances the generation exactly once, whether detected by an optional private
-  heartbeat or by state-subscribed API client connect/disconnect events;
-  log-only clients do not invalidate data. The heartbeat timeout is armed at
-  boot before the first heartbeat state; the API connect hook is rechecked after
-  subscriptions install, and a same-value heartbeat replay also restores
-  liveness. Weather condition and attributes carry their own generations; an
+  stale values from current readings using source generations, qualified
+  authenticated transport connections, and heartbeat freshness. Overlapping
+  qualified connections are counted individually; only the final qualified
+  disconnect advances the generation once. A heartbeat lapse hides values
+  without changing the generation, and only an accepted heartbeat—including a
+  same-value replay—confirms liveness. A qualified login does not clear a
+  heartbeat lapse, and log-only clients can neither invalidate nor restore HA
+  data. The heartbeat timeout is armed at boot before the first heartbeat
+  state. Weather condition and attributes carry their own generations; an
   unavailable condition hides metrics without erasing valid same-session
-  attribute generations. Availability
-  redraws use the normal profiled path, never change the backlight, and never
-  draw over camera alerts.
+  attribute generations. Availability redraws use the normal profiled path,
+  never change the backlight, and never draw over camera alerts.
 - Text substitutions embedded in C++ lambdas are emitted as UTF-8 byte arrays.
   Labels, suffixes, clock styles, camera strings, and HA origins now safely
   carry quotes, backslashes, apostrophes, astral-plane Unicode such as emoji,
-  percent signs, and escaped control characters. U+0000 is rejected at
-  expansion with a field-specific compile error because these values cross
+  percent signs, and escaped control characters. U+0000 is rejected by a
+  generated C++ `static_assert` at compile time because these values cross
   C-string interfaces.
-- Breaking configuration change: `camera_min_hold_time` is renamed to
-  `camera_min_hold_ms` and takes an integer millisecond value. The five native
-  time substitutions listed above are also renamed from `Ns` strings to `_ms`
-  integer literals.
+- Breaking configuration change: `camera_min_hold_time` becomes
+  `camera_min_hold_ms`; `camera_hold_time`, `camera_clear_delay`,
+  `camera_download_timeout`, `camera_error_hold_time`, and
+  `ha_heartbeat_timeout` become `camera_hold_time_ms`, `camera_clear_delay_ms`,
+  `camera_download_timeout_ms`, `camera_error_hold_time_ms`, and
+  `ha_heartbeat_timeout_ms` with integer millisecond literals.
 - Camera alerts now use one effective detector mask for readiness and the clear
   timer, start the hold clock at the first accepted frame, coalesce at most one
   pending automatic request per source with explicit queue-capacity admission,
-  and never treat an uncapped wait as a finite scheduler timeout.
+  and never treat an uncapped wait as a finite scheduler timeout. An
+  availability recovery only reconciles an already-active uncapped alert.
 - CI runs offline checks once in a `shared-checks` job that both the build
   matrix and preview job depend on. Branch protection must require
-  `shared-checks` itself; a skipped dependency can otherwise pass as successful.
-- Known follow-up (pre-existing): periodic camera refresh still reuses the
+  `shared-checks` itself; requiring only downstream jobs lets a skipped
+  `shared-checks` pass the merge gate.
+- Known follow-ups (pre-existing): periodic camera refresh still reuses the
   token-bearing snapshot URL captured at alert start. Token rotation during an
   alert can break refresh until the next alert. A safe fix needs a keyed getter
   with origin/path/token checks and token-free logs; it is not changed here.
+  The public C-string encoder still keeps one static `std::string` copy per
+  emitted value; removing that optional allocation is deferred.
 - Added executable host-side regressions that extract real lambda bodies from
   expanded YAML and compile/run them; CI runs the suite in every matrix job
   and also compiles the weather-station host preview fixture.

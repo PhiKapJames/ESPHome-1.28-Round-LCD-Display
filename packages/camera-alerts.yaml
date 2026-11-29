@@ -69,6 +69,23 @@ esphome:
           id(camera_clear_timer).execute();
         });
 
+        // Source recovery can only reconcile an alert that is already active;
+        // it must not create one. Capped and manual holds keep the documented
+        // last-valid-state policy. Generation checks inside the healthy-mask
+        // reader still reject values from a previous HA session.
+        id(ha_source_recovered_callbacks).push_back([](){
+          if (!id(camera_alert_active) ||
+              id(camera_alert_is_override) ||
+              id(camera_active_max_hold_ms) != 0)
+            return;
+          id(camera_active_detection_mask) =
+              id(camera_healthy_detector_mask)(id(camera_active_entity));
+          if (id(camera_active_detection_mask) != 0) {
+            id(camera_detection_clear_ready) = false;
+            id(camera_clear_timer).stop();
+          }
+        });
+
 logger:
   logs:
     # entity_picture contains a rotating access token. Keep URL-bearing logs muted.
@@ -649,8 +666,9 @@ script:
       condition:
         lambda: |-
           // Every admitted instance reaches this point once, including ones
-          // rejected below. Release its capacity slot and the source's single
-          // pending entry before any early exit.
+          // rejected below. This counter tracks waiting entries (the native
+          // queue reserves the running slot separately); release it together
+          // with the source's single pending marker before any early exit.
           if (id(camera_alert_outstanding) > 0)
             id(camera_alert_outstanding)--;
           if (!override_request) {

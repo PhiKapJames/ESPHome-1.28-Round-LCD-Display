@@ -8,10 +8,10 @@ The repository uses three complementary validation layers:
    checks.
 3. `.github/workflows/validate.yaml` runs the real ESPHome toolchain on every
    pull request and push to `main`. A `shared-checks` job runs the offline
-   checks before the `build` and `preview` jobs; both matrix jobs depend on it.
+   checks; the 14-profile `build` matrix and `preview` job both depend on it.
    Branch protection must require **`shared-checks` itself**, not only the
-   matrix jobs: a skipped dependency can otherwise be treated as successful
-   even when its required checks never ran.
+   downstream jobs: if only those jobs are required, a skipped `shared-checks`
+   does not block the merge even when its checks never ran.
 
 The Actions matrix currently covers these 14 synthetic configurations:
 

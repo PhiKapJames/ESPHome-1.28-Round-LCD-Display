@@ -76,27 +76,31 @@ device so configuration mistakes are obvious.
 Numeric pages, battery pages, and weather clock fields carry the HA source
 generation with each received value. `unavailable`/`unknown` text, non-finite
 numbers, empty strings, and values from an older generation render as
-placeholders. When `ha_heartbeat_entity` is set, the timeout is armed at boot
-and any received heartbeat resets it. A heartbeat lapse hides values, but it
-does not invalidate unchanged same-session values when liveness returns. Only a
-loss of the authenticated Home Assistant client advances the generation once;
-log viewers and other state-subscribed clients cannot invalidate or restore HA
-data. A repeated same-value heartbeat state after a gap still proves liveness.
-A device that starts before HA's first heartbeat can briefly show placeholders.
-Availability transitions redraw through the normal profiled path only: display
-OFF and camera alert ownership are still respected. `api.connected` alone is
-not used as proof that HA data is current. The weather condition is the parent
-gate: an unavailable condition hides metrics while preserving otherwise valid
-same-session attribute generations, so a stale attribute never appears current.
+placeholders. Effective availability requires a qualified authenticated HA
+transport connection and, when `ha_heartbeat_entity` is set, fresh heartbeat
+confirmation. Overlapping qualified connections are counted individually; only
+the final qualified disconnect advances the generation once. A heartbeat lapse
+hides values without changing the generation, and a qualified login alone does
+not clear that lapse. Only an accepted heartbeat confirms liveness, including a
+same-value replay that a binary sensor may deduplicate. The timeout is armed at
+boot before the first heartbeat, so a device starting before HA's first
+heartbeat can briefly show placeholders. When heartbeat tracking is enabled, a
+transport gap also requires a fresh heartbeat after reconnect. Log-only clients
+can neither invalidate nor restore HA data. Availability transitions redraw
+through the normal profiled path only: display OFF and camera alert ownership
+are still respected. `api.connected` alone is not used as proof that HA data is
+current. The weather condition is the parent gate: an unavailable condition
+hides metrics while preserving otherwise valid same-session attribute
+generations, so a stale attribute never appears current.
 
 Public text substitutions that appear inside generated C++ strings—page labels
 and suffixes, `clock_face_style`, camera labels and entities, and `ha_base_url`—are emitted
 as UTF-8 byte arrays. Quotes, backslashes, apostrophes, astral-plane Unicode
 such as emoji, percent signs, and escaped control characters such as tab remain a
 single valid C++ string literal; do not add your own C++ escaping. U+0000 is the
-one exception: it is rejected at expansion with a field-specific compile error
-because the generated value crosses C-string interfaces. Byte-preserving binary
-strings are not supported.
+one exception: a generated C++ `static_assert` rejects it at compile time with
+a field-specific message because the value crosses C-string interfaces.
+Byte-preserving binary strings are not supported.
 
 ## Rotation page templates
 
@@ -322,10 +326,11 @@ Shared engine substitutions:
 Every guarded `*_ms` substitution above, including per-source
 `camera_cooldown_ms`, is a strict integer literal in `0..2147483647`.
 `camera_min_hold_ms`, `camera_queue_expire_ms`, `camera_download_timeout_ms`,
-and `ha_heartbeat_timeout_ms` must be at least 1; values that would wrap
-ESPHome's 32-bit scheduler time fail at compile time. The five migrated native
-delays/timeouts emit bounded `uint32_t` values through `!lambda`, so they can
-never become the scheduler's no-run sentinel.
+and `ha_heartbeat_timeout_ms` must be at least 1; `0` is valid only where the
+table above documents an immediate release or disabled behavior. Values that
+would wrap ESPHome's 32-bit scheduler time fail at compile time. The five
+migrated native delays/timeouts emit bounded `uint32_t` values through
+`!lambda`, so they can never become the scheduler's no-run sentinel.
 
 When `camera_refresh_interval_ms` is greater than zero, the alert renderer uses
 a ping-pong pair of image slots. The last successfully decoded frame remains on

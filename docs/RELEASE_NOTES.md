@@ -87,29 +87,31 @@ see the [changelog](../CHANGELOG.md).
   scheduler-sentinel, fractional, and overflowing values are rejected. The five
   migrated native fields emit bounded `uint32_t` values through `!lambda`.
 - Unavailable, unknown, non-finite, and stale HA values render as placeholders.
-  An optional private heartbeat detects HA source gaps and reconnects without
-  relying on `api.connected` alone, with its timeout armed at boot; without a
-  heartbeat, state-subscribed API client connect/disconnect events provide the
-  same one-step gap generation; the connect hook is rechecked after subscriptions
-  are installed, and a repeated same-value heartbeat state also restores
-  liveness. Log-only clients do not invalidate or restore data. A heartbeat
-  lapse hides values without advancing the HA session generation. Weather
-  condition gates the display while preserving valid same-session attribute
-  generations, so stale values never look current. Availability redraws never
-  change the backlight or draw over a camera alert.
+  Effective availability requires qualified authenticated transport connections
+  and, when configured, fresh heartbeat confirmation. Overlapping qualified
+  connections are counted individually; only the final qualified disconnect
+  advances the generation once. A heartbeat lapse hides values without
+  advancing the generation, and only an accepted heartbeat—including a repeated
+  same-value state—restores liveness. Log-only clients do not invalidate or
+  restore data, and the heartbeat timeout is armed at boot. Weather condition
+  gates the display while preserving valid same-session attribute generations,
+  so stale values never look current. Availability redraws never change the
+  backlight or draw over a camera alert.
 - Public text substitutions embedded in C++ lambdas are emitted as UTF-8 byte
   arrays, including quotes, backslashes, apostrophes, astral-plane Unicode such
-  as emoji, percent signs, and escaped control characters. U+0000 is rejected at
-  expansion with a field-specific compile error.
-- Breaking syntax change: `camera_min_hold_time` became `camera_min_hold_ms`;
+  as emoji, percent signs, and escaped control characters. U+0000 is rejected by
+  a generated C++ `static_assert` at compile time with a field-specific message.
+- Breaking syntax change: `camera_min_hold_time` became `camera_min_hold_ms`.
   `camera_hold_time`, `camera_clear_delay`, `camera_download_timeout`,
-  `camera_error_hold_time`, and `ha_heartbeat_timeout` became the corresponding
-  `_ms` integer-literal substitutions.
+  `camera_error_hold_time`, and `ha_heartbeat_timeout` became
+  `camera_hold_time_ms`, `camera_clear_delay_ms`, `camera_download_timeout_ms`,
+  `camera_error_hold_time_ms`, and `ha_heartbeat_timeout_ms` with integer
+  millisecond literals.
 - Known pre-existing follow-up: periodic refresh reuses the token-bearing
   snapshot URL captured at alert start. A safe fix needs a keyed getter with
   origin/path/token checks and token-free logs; it is not included in 0.10.0.
-- Breaking configuration change: `camera_min_hold_time` is now
-  `camera_min_hold_ms` with an integer value such as `'7000'`.
+  Removing the remaining static `std::string` copies in the public text encoder
+  is an optional cleanup deferred past 0.10.0.
 
 ## Hardware profiles
 

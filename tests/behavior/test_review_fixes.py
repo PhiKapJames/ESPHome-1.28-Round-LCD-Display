@@ -84,7 +84,7 @@ auto report = []() {
 on_connect(ha, address);
 harness_stub_ha_source_connected = false;
 harness_stub_ha_heartbeat_lapsed = true;
-recover(); report();
+confirm(); recover(); report();
 recover(); report();
 on_disconnect(ha, address);
 on_connect(ha, address);  // the connect hook performs recovery
@@ -104,6 +104,7 @@ return 0;
 on_connect("Home Assistant 2026.11.0", "127.0.0.1");
 heartbeat_timeout();
 std::printf("%d ", harness_stub_ha_value_current(4, 21.5f) ? 1 : 0);
+confirm();
 recover();
 std::printf("%d%d%d\\n",
             harness_stub_ha_value_current(4, 21.5f) ? 1 : 0,
