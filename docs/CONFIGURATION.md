@@ -80,9 +80,11 @@ placeholders. When `ha_heartbeat_entity` is set, the timeout is armed at boot
 and any received heartbeat resets it; a heartbeat after a gap starts a new
 generation so cached values are not treated as current until their entities
 report again. Without a heartbeat entity, losing the last state-subscribed API
-client starts the same single-generation gap; the next client connection ends
-it without a second bump, and log-only clients do not invalidate HA data. A
-device that starts before HA's first heartbeat can briefly show placeholders.
+client starts the same single-generation gap; the connection hook is rechecked
+after state subscriptions are installed, so log-only clients do not invalidate
+or restore HA data. A repeated same-value heartbeat state after a gap still
+proves liveness. A device that starts before HA's first heartbeat can briefly
+show placeholders.
 Availability transitions redraw through the normal profiled path only: display
 OFF and camera alert ownership are still respected. `api.connected` alone is
 not used as proof that HA data is current. Weather condition and attributes
@@ -314,12 +316,18 @@ Shared engine substitutions:
 | `camera_min_free_heap` | `'100000'` | Preflight free-heap threshold. |
 | `camera_min_largest_block` | `'60000'` | Preflight largest-contiguous-block threshold. |
 
+Every guarded `*_ms` substitution above, including per-source
+`camera_cooldown_ms`, is a strict integer literal in `0..2147483647`.
+`camera_min_hold_ms` and `camera_queue_expire_ms` must be at least 1; values
+that would wrap ESPHome's 32-bit scheduler time fail at compile time.
+
 When `camera_refresh_interval_ms` is greater than zero, the alert renderer uses
 a ping-pong pair of image slots. The last successfully decoded frame remains on
 screen while the inactive slot downloads the next JPEG. A failed or timed-out
 refresh keeps the last good frame visible. When a hard maximum is configured,
-refresh stops at that cap and its final delay is shortened to the remaining
-time.
+the cap is rechecked before every refresh delay, the final delay is shortened
+to the remaining time, and a frame that finishes after the cap is discarded
+instead of promoted.
 
 Automatic person/vehicle alerts are detector-driven. They remain visible for at
 least `camera_min_hold_ms`, continue while any enabled detector for that
@@ -334,7 +342,13 @@ after an `unknown`/`unavailable` gap is not lost when the binary-sensor boolean
 edge arrives first. `unknown`/`unavailable` does not count as OFF for a capped
 active alert: its hold follows the last valid ON/OFF state. With no hard cap,
 an unhealthy detector on the active camera is treated as clear so the alert
-still ends after `camera_clear_delay`.
+still ends after `camera_clear_delay`. The minimum hold and the detector-clear
+delay overlap: with no positive hard cap both must be satisfied, while a
+positive cap wins as soon as it expires. An HA source loss starts the clear
+path for an uncapped alert; a capped alert keeps its last valid detector state.
+After a reconnect, a detector that stays ON without a replayed valid state is
+treated as unhealthy; a fresh valid state is required before a new automatic
+request is admitted.
 
 A successful automatic alert is also bounded by `camera_max_hold_ms`, measured
 from the first successfully decoded image. The default is 30 seconds. The hard

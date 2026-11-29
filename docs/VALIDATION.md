@@ -36,7 +36,9 @@ Every matrix job runs the offline checks and behavioral suite, then both
 `ghcr.io/esphome/esphome:2026.11.0`. The config step additionally fails if
 ESPHome emits `Could not resolve substitution variable`, because that warning can
 otherwise coexist with a successful firmware build. The synthetic fixtures
-contain no deployment secrets and are never installed by CI.
+contain no deployment secrets and are never installed by CI. A separate job
+also compiles `tests/preview/weather_station.yaml` so drift in the host clock
+preview's shared HA helper IDs is caught.
 
 The offline Python checks are intentionally **not** described as a compiler and
 do not replace ESPHome validation. Likewise, this document does not claim that
@@ -59,8 +61,10 @@ The behavioral suite extracts the real C++ lambda bodies from expanded project
 configs and compiles/runs them on the host with explicit stubs. It covers live
 camera detector state, automatic maximum-hold precedence and rollover, numeric
 duration guards, HA availability generations, per-source cooldown, hard-cap
-refresh budgeting, stale weather attributes, and safe C++ string encoding. It
-is not an ESPHome runtime and does not replace config validation or compile:
+refresh budgeting, detector health and HA-gap cleanup, same-value heartbeat
+replay, host-preview helper dependencies, stale weather attributes, and safe
+C++ string encoding. It is not an ESPHome runtime and does not replace config
+validation or compile:
 
 ```sh
 python3 -m unittest discover -s tests/behavior -p 'test_*.py' -v

@@ -52,6 +52,8 @@ esphome:
   # brackets request a system include, as packages/core.yaml does for
   # esp_heap_caps.h; a bare path would be resolved next to this YAML.
   - <esphome/components/snapshot/snapshot.h>
+  - <cmath>
+  - <functional>
   on_boot:
     then:
     - lambda: |
@@ -61,6 +63,11 @@ esphome:
         id(clock_weather_temperature_unit_value) = std::string("°F");
         id(clock_weather_temperature_value) = ${preview_weather_temp};
         id(clock_weather_humidity_value) = ${preview_weather_humidity};
+        // The shared renderer rejects values from an older HA generation.
+        id(clock_weather_condition_generation) = id(ha_source_generation);
+        id(clock_weather_unit_generation) = id(ha_source_generation);
+        id(clock_weather_temperature_generation) = id(ha_source_generation);
+        id(clock_weather_humidity_generation) = id(ha_source_generation);
         // Render the shared clock page exactly like firmware does.
         id(main_display).update();
     - snapshot.take:
@@ -91,6 +98,37 @@ display:
   dimensions:
     width: 240
     height: 240
+
+# Minimal stand-ins for the shared HA availability helpers. The preview never
+# talks to HA; seeded generations make the demo readings current.
+globals:
+- id: ha_source_connected
+  type: bool
+  restore_value: false
+  initial_value: 'true'
+- id: ha_source_generation
+  type: int
+  restore_value: false
+  initial_value: '0'
+- id: ha_availability_changed
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: ha_value_current
+  type: std::function<bool(int, float)>
+  restore_value: false
+  initial_value: '[](int generation, float value) -> bool { return std::isfinite(value) && id(ha_source_connected) && generation == id(ha_source_generation); }'
+- id: ha_text_current
+  type: std::function<bool(int, const std::string &)>
+  restore_value: false
+  initial_value: '[](int generation, const std::string &value) -> bool { return id(ha_source_connected) && generation == id(ha_source_generation) && !value.empty() && value != "unknown" && value != "unavailable"; }'
+
+script:
+- id: ha_availability_refresh
+  parameters:
+    changed: bool
+  then:
+  - lambda: 'return;'
 
 packages:
   theme: !include

@@ -31,6 +31,12 @@ globals:
   type: bool
   restore_value: false
   initial_value: 'false'
+# Optional camera alerts register cleanup here; the shared availability layer
+# stays usable in profiles that have no camera package.
+- id: ha_source_lost_callbacks
+  type: std::vector<std::function<void()>>
+  restore_value: false
+  initial_value: 'std::vector<std::function<void()>>{}'
 - id: ha_availability_changed
   type: bool
   restore_value: false
@@ -46,6 +52,23 @@ globals:
   initial_value: '[](int generation, const std::string &value) -> bool { return id(ha_source_connected) && generation == id(ha_source_generation) && !value.empty() && value != "unknown" && value != "unavailable"; }'
 
 script:
+- id: ha_source_recovered
+  # One generation step per gap, whether the gap was detected by heartbeat or
+  # by qualified API client disconnect. Generic logins never call this.
+  then:
+  - lambda: |-
+      id(ha_availability_changed) = false;
+      if (!id(ha_source_connected)) {
+        id(ha_source_connected) = true;
+        if (!id(ha_source_gap_pending))
+          id(ha_source_generation)++;
+        id(ha_source_gap_pending) = false;
+        id(ha_availability_changed) = true;
+      }
+  - script.execute:
+      id: ha_availability_refresh
+      changed: !lambda return id(ha_availability_changed);
+
 - id: ha_availability_refresh
   # Redraw through the existing profiled/deferred path only on a real
   # availability transition. refresh_visible_time already respects display OFF
@@ -73,6 +96,8 @@ script:
           id(ha_source_gap_pending) = true;
           id(ha_source_generation)++;
           id(ha_availability_changed) = true;
+          for (auto &callback : id(ha_source_lost_callbacks))
+            callback();
       - script.execute:
           id: ha_availability_refresh
           changed: !lambda return id(ha_availability_changed);

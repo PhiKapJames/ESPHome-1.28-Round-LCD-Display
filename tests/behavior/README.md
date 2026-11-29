@@ -10,6 +10,7 @@ ESPHome YAML, on the host, without reimplementing any behavior in Python.
 - `test_cpp_harness.py` — stdlib `unittest` self-test.
 - `test_five_fixes.py` — executable regressions for the five reliability fixes.
 - `test_review_fixes.py` — executable regressions for reviewer follow-ups.
+- `test_second_review.py` — executable regressions for the second review pass.
 
 ## Run
 
@@ -19,7 +20,9 @@ python3 -m unittest discover -s tests/behavior -p 'test_*.py' -v
 
 Requires `python3`, PyYAML, Jinja2 (already project dependencies) and `g++`
 with C++17 support. Generated `.cpp` files and binaries live in `/tmp/opencode`
-(or the platform temp dir); nothing is written into the repository.
+(or the platform temp dir); nothing is left in the repository. The
+duration-wrap test briefly creates and removes a synthetic fixture under
+`tests/`.
 
 ## How it works
 

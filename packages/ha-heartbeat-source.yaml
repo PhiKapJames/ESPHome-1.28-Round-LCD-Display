@@ -1,7 +1,8 @@
 # Optional HA liveness heartbeat. Include only when ha_heartbeat_entity is set
 # in the private device YAML. Any received state restarts the timeout and
-# proves liveness; a gap starts a new source generation exactly once so cached
-# values are not treated as current until their entities report again.
+# proves liveness; a gap starts a new source generation exactly once. The text
+# subscription also accepts a same-value replay, which binary on_state can
+# deduplicate after a reconnect.
 
 esphome:
   on_boot:
@@ -20,16 +21,22 @@ binary_sensor:
   trigger_on_initial_state: true
   on_state:
     then:
-    - lambda: |-
-        id(ha_availability_changed) = false;
-        if (!id(ha_source_connected)) {
-          id(ha_source_connected) = true;
-          if (!id(ha_source_gap_pending))
-            id(ha_source_generation)++;
-          id(ha_source_gap_pending) = false;
-          id(ha_availability_changed) = true;
-        }
-    - script.execute:
-        id: ha_availability_refresh
-        changed: !lambda return id(ha_availability_changed);
+    - script.execute: ha_source_recovered
     - script.execute: ha_heartbeat_timeout
+
+text_sensor:
+- platform: homeassistant
+  id: ha_heartbeat_text
+  entity_id: ${ha_heartbeat_entity}
+  internal: true
+  on_value:
+    then:
+    - if:
+        condition:
+          lambda: |-
+            // Heartbeat text state is authoritative. A replay of the last
+            // binary value still proves HA delivered the heartbeat.
+            return !(x.empty() || x == "unknown" || x == "unavailable");
+        then:
+        - script.execute: ha_source_recovered
+        - script.execute: ha_heartbeat_timeout

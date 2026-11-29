@@ -81,6 +81,7 @@ static bool harness_stub_ha_source_connected = true;
 static bool harness_stub_ha_source_gap_pending = false;
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = false;
+static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks;
 """
         snippets = (
             f"void timeout_step() {{\n{timeout}\n}}",
@@ -107,7 +108,9 @@ class ApiGapTest(unittest.TestCase):
     def test_api_disconnect_and_reconnect_use_one_generation_step(self):
         config = h.expand_fixture(NO_HEARTBEAT_CONFIG)
         disconnect = h.find_lambda(config, marker='API client disconnected')
-        connect = h.find_lambda(config, marker='API client connected')
+        connect = h.find_lambda(
+            config, marker='state-subscribed API client is present')
+        recovery = h.find_lambda(config, marker='!id(ha_source_connected)')
         current = h.find_lambda(
             config, marker='[](int generation, float value) -> bool')
         prelude = """\
@@ -124,10 +127,12 @@ static bool harness_stub_ha_source_connected = true;
 static bool harness_stub_ha_source_gap_pending = false;
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = false;
+static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks;
 """
         snippets = (
             f"void disconnect_step() {{\n{disconnect}\n}}",
-            f"void connect_step() {{\n{connect}\n}}",
+            f"bool connect_step() {{\n{connect}\n}}",
+            f"void recovery_step() {{\n{recovery}\n}}",
             f"auto current = {current};",
         )
         main = """\
@@ -135,7 +140,12 @@ harness_stub_global_api_server.state_subscription = false;
 disconnect_step();
 std::printf("%d%d ", harness_stub_ha_source_connected ? 1 : 0,
             current(5, 21.5f) ? 1 : 0);
-connect_step();
+if (connect_step()) recovery_step();
+std::printf("%d%d%d ", harness_stub_ha_source_connected ? 1 : 0,
+            current(5, 21.5f) ? 1 : 0,
+            harness_stub_ha_source_generation);
+harness_stub_global_api_server.state_subscription = true;
+if (connect_step()) recovery_step();
 std::printf("%d%d%d\\n", harness_stub_ha_source_connected ? 1 : 0,
             current(5, 21.5f) ? 1 : 0,
             harness_stub_ha_source_generation);
@@ -143,7 +153,7 @@ return 0;
 """
         result = run_snippets(*snippets, prelude=prelude, main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), '00 115')
+        self.assertEqual(result.stdout.strip(), '00 005 115')
 
     def test_disconnect_with_another_state_client_keeps_data_current(self):
         config = h.expand_fixture(NO_HEARTBEAT_CONFIG)
@@ -162,6 +172,7 @@ static bool harness_stub_ha_source_connected = true;
 static bool harness_stub_ha_source_gap_pending = false;
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = false;
+static std::vector<std::function<void()>> harness_stub_ha_source_lost_callbacks;
 """
         main = """\
 harness_body();
@@ -206,6 +217,12 @@ static std::vector<std::string> harness_stub_camera_detector_source_entities{
     "camera.example_driveway"};
 static std::vector<std::function<int()>>
     harness_stub_camera_detector_state_callbacks;
+static bool harness_stub_camera_detector_healthy_driveway_1 = false;
+static int harness_stub_camera_detector_generation_driveway_1 = -1;
+static int harness_stub_ha_source_generation = 4;
+static bool harness_stub_ha_source_connected = true;
+static std::vector<std::function<bool()>>
+    harness_stub_camera_detector_health_callbacks;
 """
         main = """\
 boot_step();
@@ -235,6 +252,12 @@ static std::vector<std::string> harness_stub_camera_detector_source_entities{
     "camera.example_driveway"};
 static std::vector<std::function<int()>>
     harness_stub_camera_detector_state_callbacks;
+static bool harness_stub_camera_detector_healthy_driveway_1 = false;
+static int harness_stub_camera_detector_generation_driveway_1 = -1;
+static int harness_stub_ha_source_generation = 4;
+static bool harness_stub_ha_source_connected = true;
+static std::vector<std::function<bool()>>
+    harness_stub_camera_detector_health_callbacks;
 """
         main = """\
 boot_step();
@@ -262,6 +285,12 @@ static std::vector<std::string> harness_stub_camera_detector_source_entities{
     "camera.example_driveway"};
 static std::vector<std::function<int()>>
     harness_stub_camera_detector_state_callbacks;
+static bool harness_stub_camera_detector_healthy_driveway_1 = false;
+static int harness_stub_camera_detector_generation_driveway_1 = -1;
+static int harness_stub_ha_source_generation = 4;
+static bool harness_stub_ha_source_connected = true;
+static std::vector<std::function<bool()>>
+    harness_stub_camera_detector_health_callbacks;
 """
         main = """\
 boot_step();
@@ -308,6 +337,14 @@ static std::vector<std::function<int32_t()>>
         []() { return 60000; }};
 static std::function<int(const std::string &)>
     harness_stub_camera_current_detector_mask;
+static std::function<int(const std::string &)>
+    harness_stub_camera_healthy_detector_mask;
+static bool harness_stub_camera_detector_healthy_driveway_1 = false;
+static int harness_stub_camera_detector_generation_driveway_1 = -1;
+static int harness_stub_ha_source_generation = 4;
+static bool harness_stub_ha_source_connected = true;
+static std::vector<std::function<bool()>>
+    harness_stub_camera_detector_health_callbacks;
 """
         snippets = self.detector_snippets() + (
             f"bool request(std::string source_entity, "
@@ -317,6 +354,7 @@ static std::function<int(const std::string &)>
         main = """\
 boot_step();
 harness_stub_camera_current_detector_mask = detector_mask;
+harness_stub_camera_healthy_detector_mask = detector_mask;
 raw_step("off");
 raw_step("unavailable");
 std::printf("%d", request("camera.example_driveway", "driveway", false,
@@ -361,6 +399,9 @@ static std::vector<std::function<int32_t()>>
 static std::function<int(const std::string &)>
     harness_stub_camera_current_detector_mask =
         [](const std::string &) { return 1; };
+static std::function<int(const std::string &)>
+    harness_stub_camera_healthy_detector_mask =
+        [](const std::string &) { return 1; };
 """
         main = """\
 std::printf("%d%d\\n",
@@ -400,6 +441,12 @@ static uint32_t harness_stub_camera_hold_started_ms = 1000;
 static int32_t harness_stub_camera_active_max_hold_ms = 30000;
 static int32_t harness_stub_camera_snapshot_active_slot = 1;
 static int32_t harness_stub_camera_snapshot_pending_slot = 0;
+static std::function<bool()> harness_stub_camera_hold_cap_reached = []() {
+  const int32_t limit_ms = harness_stub_camera_active_max_hold_ms;
+  return limit_ms > 0 && harness_stub_camera_hold_started_ms != 0 &&
+         (uint32_t) (millis() - harness_stub_camera_hold_started_ms) >=
+             static_cast<uint32_t>(limit_ms);
+};
 """
         start = h.find_lambda(
             config, marker='id(camera_snapshot_pending_slot) == 0')

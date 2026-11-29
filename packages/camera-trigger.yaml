@@ -42,11 +42,21 @@ text_sensor:
               if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
             const std::string previous = id(camera_detector_raw_prev_${camera_id}_${trigger_code});
             const bool on = state == "on";
-            if (on || state == "off")
+            const bool valid = on || state == "off";
+            if (valid) {
               id(camera_detector_state_${camera_id}_${trigger_code}) = on;
+              id(camera_detector_healthy_${camera_id}_${trigger_code}) = true;
+              id(camera_detector_generation_${camera_id}_${trigger_code}) =
+                  id(ha_source_generation);
+            }
+            // Health is separate from the last valid bit: capped alerts keep
+            // that bit, while uncapped alerts cannot outlive a silent detector.
+            else {
+              id(camera_detector_healthy_${camera_id}_${trigger_code}) = false;
+            }
             // With no hard cap, an unhealthy detector must still end an active
             // alert; keeping the last valid ON would otherwise hold forever.
-            else if (id(camera_alert_active) &&
+            if (!valid && id(camera_alert_active) &&
                      !id(camera_alert_is_override) &&
                      id(camera_active_max_hold_ms) == 0 &&
                      id(camera_active_entity) == ([]() -> const char * { static const std::string text = []() { static const unsigned char bytes[] = ${ ((camera_entity.encode('utf-8') | list) + [0]) | tojson | replace('[', '\x7b') | replace(']', '\x7d') }; return std::string(reinterpret_cast<const char *>(bytes), sizeof(bytes) - 1); }(); return text.c_str(); })())
@@ -73,6 +83,14 @@ globals:
   type: std::string
   restore_value: false
   initial_value: '""'
+- id: camera_detector_healthy_${camera_id}_${trigger_code}
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: camera_detector_generation_${camera_id}_${trigger_code}
+  type: int
+  restore_value: false
+  initial_value: '-1'
 
 esphome:
   on_boot:
@@ -86,4 +104,10 @@ esphome:
         id(camera_detector_state_callbacks).push_back([](){
           return id(camera_detector_state_${camera_id}_${trigger_code})
                      ? (1 << (${trigger_code} - 1)) : 0;
+        });
+        id(camera_detector_health_callbacks).push_back([](){
+          return id(camera_detector_healthy_${camera_id}_${trigger_code}) &&
+                 id(camera_detector_generation_${camera_id}_${trigger_code}) ==
+                     id(ha_source_generation) &&
+                 id(ha_source_connected);
         });

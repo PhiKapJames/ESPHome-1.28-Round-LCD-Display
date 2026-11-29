@@ -71,11 +71,14 @@ see the [changelog](../CHANGELOG.md).
   triggers, so an ON after an availability gap is not lost to an earlier boolean
   edge; `unknown`/`unavailable` does not end a capped active alert, but clears
   the active camera's detector when the hard cap is disabled so an uncapped
-  alert still ends.
+  alert still ends. Detector admission also requires a fresh, healthy HA epoch,
+  and an HA source loss ends an uncapped alert while a capped alert keeps its
+  last valid detector state.
 - The automatic alert maximum now wins over the minimum hold and detector-clear
   delay, and its elapsed time is rollover-safe from the first accepted image.
-  Optional refresh stops at the hard cap and shortens its last delay to the
-  remaining time. Manual snapshots keep the fixed hold.
+  Optional refresh stops at the hard cap, shortens its last delay to the
+  remaining time, and discards a frame that finishes after the cap. Manual
+  snapshots keep the fixed hold.
 - `page_duration_ms`, `clock_page_duration_ms`, camera cooldown/refresh/queue,
   and camera hold settings must be strict integer milliseconds before narrowing
   to ESPHome's 32-bit scheduler time. Zero remains valid only where it means
@@ -85,10 +88,12 @@ see the [changelog](../CHANGELOG.md).
   An optional private heartbeat detects HA source gaps and reconnects without
   relying on `api.connected` alone, with its timeout armed at boot; without a
   heartbeat, state-subscribed API client connect/disconnect events provide the
-  same one-step gap generation. Log-only clients do not invalidate data.
-  Weather condition and attributes carry their own generations so stale
-  attributes never look current. Availability redraws never change the
-  backlight or draw over a camera alert.
+  same one-step gap generation; the connect hook is rechecked after subscriptions
+  are installed, and a repeated same-value heartbeat state also restores
+  liveness. Log-only clients do not invalidate or restore data. Weather condition
+  and attributes carry their own generations so an unavailable condition also
+  invalidates cached attributes and stale values never look current. Availability
+  redraws never change the backlight or draw over a camera alert.
 - Public text substitutions embedded in C++ lambdas are emitted as UTF-8 byte
   arrays, including quotes, backslashes, apostrophes, astral-plane Unicode such
   as emoji, percent signs, and escaped control characters.

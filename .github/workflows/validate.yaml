@@ -60,3 +60,26 @@ jobs:
       - name: Compile synthetic firmware (never install these fixtures)
         run: esphome compile tests/${{ matrix.profile }}.yaml
       # Deliberately no artifact upload, device secrets, or OTA deployment.
+
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: ghcr.io/esphome/esphome:2026.11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # The weather face compiles the shared clock/HA helpers; the ESP32 matrix
+      # cannot catch a missing helper in the host preview fragment.
+      - name: Validate and compile weather clock preview host fixture
+        run: |
+          config_log="$(mktemp)"
+          if ! esphome config tests/preview/weather_station.yaml >"$config_log" 2>&1; then
+            cat "$config_log"
+            exit 1
+          fi
+          cat "$config_log"
+          if grep -Fq "Could not resolve substitution variable" "$config_log"; then
+            echo "ERROR: unresolved substitution warning detected"
+            exit 1
+          fi
+          esphome compile tests/preview/weather_station.yaml

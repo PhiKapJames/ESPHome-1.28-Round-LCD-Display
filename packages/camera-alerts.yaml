@@ -52,6 +52,20 @@ esphome:
           id(camera_alert_status).publish_state("Suspended: display off");
         });
 
+        // Register HA source-loss cleanup. Capped alerts keep their last valid
+        // detector state; uncapped alerts start their clear path because no
+        // detector callback can arrive while HA is unavailable.
+        id(ha_source_lost_callbacks).push_back([](){
+          // Source loss is a cleanup event, not a detector OFF.
+          if (!id(camera_alert_active) ||
+              id(camera_alert_is_override) ||
+              id(camera_active_max_hold_ms) != 0)
+            return;
+          id(camera_active_detection_mask) = 0;
+          id(camera_detection_clear_ready) = false;
+          id(camera_clear_timer).execute();
+        });
+
 logger:
   logs:
     # entity_picture contains a rotating access token. Keep URL-bearing logs muted.
@@ -90,6 +104,18 @@ image:
             !id(lcd_backlight_switch).state ||
             id(camera_snapshot_pending_slot) != 1)
           return;
+
+        // OnlineImage::update() can block before this callback runs. Do not
+        // promote a frame that arrives after the hard cap.
+        if (id(camera_hold_cap_reached)()) {
+          id(camera_snapshot_pending_slot) = 0;
+          id(camera_alert_phase) = 3;
+          id(camera_alert_status).publish_state(
+              "Showing " + id(camera_active_status_label) + " last snapshot");
+          ESP_LOGI("camera_alert",
+                   "Late refresh ignored at hard cap; keeping last frame");
+          return;
+        }
 
         const bool first_frame = id(camera_snapshot_active_slot) == 0;
         const int width = id(camera_snapshot).get_width();
@@ -183,6 +209,18 @@ image:
             !id(lcd_backlight_switch).state ||
             id(camera_snapshot_pending_slot) != 2)
           return;
+
+        // OnlineImage::update() can block before this callback runs. Do not
+        // promote a frame that arrives after the hard cap.
+        if (id(camera_hold_cap_reached)()) {
+          id(camera_snapshot_pending_slot) = 0;
+          id(camera_alert_phase) = 3;
+          id(camera_alert_status).publish_state(
+              "Showing " + id(camera_active_status_label) + " last snapshot");
+          ESP_LOGI("camera_alert",
+                   "Late refresh ignored at hard cap; keeping last frame");
+          return;
+        }
 
         const bool first_frame = id(camera_snapshot_active_slot) == 0;
         const int width = id(camera_snapshot_next).get_width();
@@ -323,6 +361,10 @@ globals:
   type: int32_t
   restore_value: false
   initial_value: '0'
+- id: camera_hold_cap_reached
+  type: std::function<bool()>
+  restore_value: false
+  initial_value: '[]() -> bool { const int32_t limit_ms = id(camera_active_max_hold_ms); return limit_ms > 0 && id(camera_hold_started_ms) != 0 && (uint32_t) (millis() - id(camera_hold_started_ms)) >= static_cast<uint32_t>(limit_ms); }'
 - id: camera_alert_source_entities
   # Parallel registry populated by each camera-source instance at boot. A
   # queued request re-reads the originating source's enable switch when its
@@ -346,10 +388,20 @@ globals:
   type: std::vector<std::function<int()>>
   restore_value: false
   initial_value: 'std::vector<std::function<int()>>{}'
+- id: camera_detector_health_callbacks
+  type: std::vector<std::function<bool()>>
+  restore_value: false
+  initial_value: 'std::vector<std::function<bool()>>{}'
 - id: camera_current_detector_mask
   type: std::function<int(const std::string &)>
   restore_value: false
   initial_value: '[] (const std::string &entity) -> int { int mask = 0; for (size_t i = 0; i < id(camera_detector_source_entities).size(); i++) { if (id(camera_detector_source_entities)[i] == entity && i < id(camera_detector_state_callbacks).size() && id(camera_detector_state_callbacks)[i]) mask |= id(camera_detector_state_callbacks)[i](); } return mask; }'
+# Last-valid-on is retained for capped holds; admission and uncapped holds
+# additionally require a fresh, healthy detector epoch.
+- id: camera_healthy_detector_mask
+  type: std::function<int(const std::string &)>
+  restore_value: false
+  initial_value: '[] (const std::string &entity) -> int { int mask = 0; for (size_t i = 0; i < id(camera_detector_source_entities).size(); i++) { if (id(camera_detector_source_entities)[i] == entity && i < id(camera_detector_state_callbacks).size() && i < id(camera_detector_health_callbacks).size() && id(camera_detector_health_callbacks)[i] && id(camera_detector_health_callbacks)[i]() && id(camera_detector_state_callbacks)[i]) mask |= id(camera_detector_state_callbacks)[i](); } return mask; }'
 # Cooldown is stamped only when camera_alert accepts a request, not when it is
 # queued and later dropped. Each source registers a callback for its own clock.
 - id: camera_source_cooldown_callbacks
@@ -397,7 +449,11 @@ script:
       then:
       - lambda: |-
           id(camera_active_detection_mask) = detection_mask;
-          if (detection_mask != 0)
+          if (!id(camera_alert_is_override) &&
+              id(camera_active_max_hold_ms) == 0 &&
+              id(camera_healthy_detector_mask)(source_entity) == 0)
+            id(camera_active_detection_mask) = 0;
+          if (id(camera_active_detection_mask) != 0)
             id(camera_detection_clear_ready) = false;
       - if:
           condition:
@@ -415,15 +471,13 @@ script:
   - while:
       condition:
         lambda: |-
-          static constexpr int32_t refresh_interval_ms = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
-          static_assert(refresh_interval_ms >= 0 &&
-                        refresh_interval_ms <= 2147483647,
+          static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+          static_assert(refresh_interval_ms_raw >= 0 &&
+                        refresh_interval_ms_raw <= 2147483647LL,
                         "camera_refresh_interval_ms must be 0..2147483647");
-          const int32_t limit_ms = id(camera_active_max_hold_ms);
-          const bool cap_reached =
-              limit_ms > 0 && id(camera_hold_started_ms) != 0 &&
-              (uint32_t) (millis() - id(camera_hold_started_ms)) >=
-                  static_cast<uint32_t>(limit_ms);
+          static constexpr int32_t refresh_interval_ms =
+              static_cast<int32_t>(refresh_interval_ms_raw);
+          const bool cap_reached = id(camera_hold_cap_reached)();
           return id(camera_alert_active) &&
                  id(lcd_backlight_switch).state &&
                  refresh_interval_ms > 0 &&
@@ -432,8 +486,13 @@ script:
       # Never sleep past the hard cap; the alert can be torn down while this
       # delay is pending, and a full interval would outlive the alert.
       - delay: !lambda |-
-          static constexpr int32_t refresh_interval_ms = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
-          if (refresh_interval_ms <= 0)
+          static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+          static_assert(refresh_interval_ms_raw >= 0 &&
+                        refresh_interval_ms_raw <= 2147483647LL,
+                        "camera_refresh_interval_ms must be 0..2147483647");
+          const int32_t refresh_interval_ms =
+              static_cast<int32_t>(refresh_interval_ms_raw);
+          if (refresh_interval_ms <= 0 || id(camera_hold_cap_reached)())
             return 0;
           const int32_t limit_ms = id(camera_active_max_hold_ms);
           if (limit_ms > 0 && id(camera_hold_started_ms) != 0) {
@@ -450,12 +509,13 @@ script:
       - if:
           condition:
             lambda: |-
-              static constexpr int32_t refresh_interval_ms = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
-              const int32_t limit_ms = id(camera_active_max_hold_ms);
-              const bool cap_reached =
-                  limit_ms > 0 && id(camera_hold_started_ms) != 0 &&
-                  (uint32_t) (millis() - id(camera_hold_started_ms)) >=
-                      static_cast<uint32_t>(limit_ms);
+              static constexpr long long refresh_interval_ms_raw = ${ (camera_refresh_interval_ms | int) if (camera_refresh_interval_ms | string) == ((camera_refresh_interval_ms | int) | string) else -1 };
+              static_assert(refresh_interval_ms_raw >= 0 &&
+                            refresh_interval_ms_raw <= 2147483647LL,
+                            "camera_refresh_interval_ms must be 0..2147483647");
+              const int32_t refresh_interval_ms =
+                  static_cast<int32_t>(refresh_interval_ms_raw);
+              const bool cap_reached = id(camera_hold_cap_reached)();
               return id(camera_alert_active) &&
                      id(lcd_backlight_switch).state &&
                      refresh_interval_ms > 0 &&
@@ -552,10 +612,12 @@ script:
             return false;
 
           if (!override_request) {
-            static constexpr int32_t queue_expire_ms = ${ (camera_queue_expire_ms | int) if (camera_queue_expire_ms | string) == ((camera_queue_expire_ms | int) | string) else -1 };
-            static_assert(queue_expire_ms >= 1 &&
-                          queue_expire_ms <= 2147483647,
+            static constexpr long long queue_expire_ms_raw = ${ (camera_queue_expire_ms | int) if (camera_queue_expire_ms | string) == ((camera_queue_expire_ms | int) | string) else -1 };
+            static_assert(queue_expire_ms_raw >= 1 &&
+                          queue_expire_ms_raw <= 2147483647LL,
                           "camera_queue_expire_ms must be 1..2147483647");
+            static constexpr int32_t queue_expire_ms =
+                static_cast<int32_t>(queue_expire_ms_raw);
             const uint32_t age =
                 millis() - static_cast<uint32_t>(requested_ms);
             if (age > static_cast<uint32_t>(queue_expire_ms)) {
@@ -612,7 +674,7 @@ script:
             // request waited must not be restored as if it were still ON.
             // Policy: a fully clear automatic request is discarded. A detector
             // that cleared and retriggered yields a fresh non-zero mask here.
-            if (id(camera_current_detector_mask)(source_entity) == 0) {
+            if (id(camera_healthy_detector_mask)(source_entity) == 0) {
               ESP_LOGI("camera_alert",
                        "Dropping queued camera request; detector already clear for %s",
                        status_label.c_str());
@@ -654,7 +716,10 @@ script:
           id(camera_snapshot_active_slot) = 0;
           id(camera_snapshot_pending_slot) = 0;
           id(camera_active_detection_mask) =
-              override_request ? 0 : id(camera_current_detector_mask)(source_entity);
+              override_request ? 0 :
+              (id(camera_active_max_hold_ms) == 0
+                   ? id(camera_healthy_detector_mask)(source_entity)
+                   : id(camera_current_detector_mask)(source_entity));
           id(camera_detection_clear_ready) = false;
           id(camera_hold_started_ms) = 0;
           id(camera_snapshot_base_url).clear();
@@ -808,6 +873,9 @@ script:
           condition:
             lambda: return id(camera_snapshot_active_slot) != 0;
           then:
+          # Record the hold start before the refresh loop can schedule work,
+          # so every refresh deadline sees the same cap origin.
+          - lambda: id(camera_hold_started_ms) = millis();
           - script.execute: camera_refresh_loop
           - if:
               condition:
@@ -818,17 +886,17 @@ script:
               else:
               # One completion condition covers both paths: a positive hard
               # maximum always wins, otherwise the minimum hold and the
-              # detector-clear delay must both be satisfied. The start is
-              # recorded once at the first successful image; uint32_t
+              # detector-clear delay must both be satisfied. uint32_t
               # subtraction is rollover-safe. max_hold_ms == 0 means no cap.
-              - lambda: id(camera_hold_started_ms) = millis();
               - wait_until:
                   condition:
                     lambda: |-
-                      static constexpr int32_t min_hold_ms = ${ (camera_min_hold_ms | int) if (camera_min_hold_ms | string) == ((camera_min_hold_ms | int) | string) else -1 };
-                      static_assert(min_hold_ms > 0 &&
-                                    min_hold_ms <= 2147483647,
+                      static constexpr long long min_hold_ms_raw = ${ (camera_min_hold_ms | int) if (camera_min_hold_ms | string) == ((camera_min_hold_ms | int) | string) else -1 };
+                      static_assert(min_hold_ms_raw > 0 &&
+                                    min_hold_ms_raw <= 2147483647LL,
                                     "camera_min_hold_ms must be 1..2147483647");
+                      static constexpr int32_t min_hold_ms =
+                          static_cast<int32_t>(min_hold_ms_raw);
                       if (!id(camera_alert_active))
                         return true;
                       const uint32_t elapsed =

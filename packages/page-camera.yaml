@@ -88,7 +88,7 @@ image:
         }
         if (id(lcd_backlight_switch).state &&
             id(main_display).get_active_page() == id(rotation_page_${page_id}))
-          id(main_display).update();
+          id(profiled_display_update).execute();
   on_error:
     then:
     - lambda: |-
@@ -96,7 +96,7 @@ image:
           id(rotation_camera_phase_${page_id}) = 4;
         if (id(lcd_backlight_switch).state &&
             id(main_display).get_active_page() == id(rotation_page_${page_id}))
-          id(main_display).update();
+          id(profiled_display_update).execute();
 
 script:
 - id: rotation_camera_prepare_${page_id}

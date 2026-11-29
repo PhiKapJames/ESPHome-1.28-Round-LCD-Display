@@ -16,12 +16,15 @@
   when execution starts. Raw HA state drives new triggers, so an ON after an
   availability gap is not lost to an earlier boolean edge; `unknown`/`unavailable`
   does not end a capped active alert, but clears the active camera's detector
-  when the hard cap is disabled so an uncapped alert still ends.
+  when the hard cap is disabled so an uncapped alert still ends. Admission
+  requires a fresh, healthy detector epoch; an HA source loss ends uncapped
+  alerts while capped alerts retain their last valid detector state.
 - Automatic alert completion is now a single condition in which a positive hard
   maximum always wins over the minimum hold and detector-clear delay. Elapsed
   time uses rollover-safe `uint32_t` subtraction from the first accepted image;
   cancellation cleanup and the fixed manual hold are preserved. Optional refresh
-  stops at the hard cap and shortens its last delay to the remaining time.
+  stops at the hard cap, shortens its last delay to the remaining time, and
+  discards frames that finish after the cap.
 - Public duration substitutions are validated before narrowing to ESPHome's
   32-bit scheduler time. Negative, zero where invalid, non-integer-literal,
   overflowing, and scheduler-sentinel values fail at compile time; intentional zero values
@@ -32,8 +35,10 @@
   advances the generation exactly once, whether detected by an optional private
   heartbeat or by state-subscribed API client connect/disconnect events;
   log-only clients do not invalidate data. The heartbeat timeout is armed at
-  boot before the first heartbeat state. Weather condition and attributes carry
-  their own generations so stale attributes never look current. Availability
+  boot before the first heartbeat state; the API connect hook is rechecked after
+  subscriptions install, and a same-value heartbeat replay also restores
+  liveness. Weather condition and attributes carry their own generations, and
+  an unavailable condition invalidates cached attributes. Availability
   redraws use the normal profiled path, never change the backlight, and never
   draw over camera alerts.
 - Text substitutions embedded in C++ lambdas are emitted as UTF-8 byte arrays.
@@ -43,7 +48,8 @@
 - Breaking configuration change: `camera_min_hold_time` is renamed to
   `camera_min_hold_ms` and takes an integer millisecond value.
 - Added executable host-side regressions that extract real lambda bodies from
-  expanded YAML and compile/run them; CI runs the suite in every matrix job.
+  expanded YAML and compile/run them; CI runs the suite in every matrix job
+  and also compiles the weather-station host preview fixture.
 
 ## 0.9.0 — 2026-11-20
 

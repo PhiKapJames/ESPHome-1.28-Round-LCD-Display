@@ -79,6 +79,13 @@ static std::vector<std::string> harness_stub_camera_detector_source_entities;
 static std::vector<std::function<int()>> harness_stub_camera_detector_state_callbacks;
 static bool harness_stub_camera_detector_state_driveway_1 = true;
 static bool harness_stub_camera_detector_state_driveway_2 = true;
+static bool harness_stub_camera_detector_healthy_driveway_1 = true;
+static bool harness_stub_camera_detector_healthy_driveway_2 = true;
+static int harness_stub_camera_detector_generation_driveway_1 = 0;
+static int harness_stub_camera_detector_generation_driveway_2 = 0;
+static int harness_stub_ha_source_generation = 0;
+static bool harness_stub_ha_source_connected = true;
+static std::vector<std::function<bool()>> harness_stub_camera_detector_health_callbacks;
 """
         main = """\
 harness_body();
@@ -109,6 +116,7 @@ static std::vector<std::function<bool()>> harness_stub_camera_alert_enabled_call
 static std::vector<std::function<uint32_t()>> harness_stub_camera_source_last_auto_callbacks;
 static std::vector<std::function<int32_t()>> harness_stub_camera_source_cooldown_ms_callbacks;
 static std::function<int(const std::string &)> harness_stub_camera_current_detector_mask;
+static std::function<int(const std::string &)> harness_stub_camera_healthy_detector_mask;
 """
         main = """\
 auto check = [&](bool enabled, int live_mask, bool override, int age) {
@@ -116,6 +124,8 @@ auto check = [&](bool enabled, int live_mask, bool override, int age) {
   harness_stub_camera_alert_enabled_callbacks = {
       [enabled]() { return enabled; }};
   harness_stub_camera_current_detector_mask =
+      [live_mask](const std::string &) { return live_mask; };
+  harness_stub_camera_healthy_detector_mask =
       [live_mask](const std::string &) { return live_mask; };
   harness_millis = 5000;
   return harness_body("camera.example_camera", "test", override,
@@ -169,6 +179,7 @@ static std::vector<std::function<void()>> harness_stub_camera_source_cooldown_ca
 static std::vector<std::function<uint32_t()>> harness_stub_camera_source_last_auto_callbacks;
 static std::vector<std::function<int32_t()>> harness_stub_camera_source_cooldown_ms_callbacks;
 static std::function<int(const std::string &)> harness_stub_camera_current_detector_mask;
+static std::function<int(const std::string &)> harness_stub_camera_healthy_detector_mask;
 static uint32_t harness_stub_camera_last_auto_driveway = 0;
 static uint32_t harness_stub_camera_last_auto_parking = 0;
 """
@@ -184,6 +195,8 @@ auto check = [&](const std::string &entity, int live_mask,
       []() { harness_stub_camera_last_auto_driveway = millis(); },
       []() { harness_stub_camera_last_auto_parking = millis(); }};
   harness_stub_camera_current_detector_mask =
+      [live_mask](const std::string &) { return live_mask; };
+  harness_stub_camera_healthy_detector_mask =
       [live_mask](const std::string &) { return live_mask; };
   harness_body(entity, "test", override_request, static_cast<int>(now));
   std::printf("%u/%u ", harness_stub_camera_last_auto_driveway,
@@ -414,6 +427,12 @@ return 0;
 #define id(name) harness_stub_##name
 static std::string harness_stub_clock_weather_condition_value = "old";
 static int harness_stub_clock_weather_condition_generation = -1;
+static std::string harness_stub_clock_weather_temperature_unit_value = "°F";
+static int harness_stub_clock_weather_unit_generation = 4;
+static float harness_stub_clock_weather_temperature_value = 21.5f;
+static int harness_stub_clock_weather_temperature_generation = 4;
+static float harness_stub_clock_weather_humidity_value = 40.0f;
+static int harness_stub_clock_weather_humidity_generation = 4;
 static int harness_stub_ha_source_generation = 4;
 static bool harness_stub_ha_availability_changed = false;
 """
@@ -423,16 +442,20 @@ std::printf("%s %d %d ", harness_stub_clock_weather_condition_value.c_str(),
             harness_stub_clock_weather_condition_generation,
             harness_stub_ha_availability_changed);
 harness_body("unavailable");
-std::printf("%s %d %d\\n", harness_stub_clock_weather_condition_value.c_str(),
+std::printf("%s %d %d %d%d%d\\n",
+            harness_stub_clock_weather_condition_value.c_str(),
             harness_stub_clock_weather_condition_generation,
-            harness_stub_ha_availability_changed);
+            harness_stub_ha_availability_changed,
+            harness_stub_clock_weather_unit_generation,
+            harness_stub_clock_weather_temperature_generation,
+            harness_stub_clock_weather_humidity_generation);
 return 0;
 """
         result = h.run_lambda(body, includes=INCLUDES, prelude=prelude,
                               signature='void harness_body(const std::string &x)',
                               main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), 'sunny 4 1 unavailable -1 1')
+        self.assertEqual(result.stdout.strip(), 'sunny 4 1 unavailable -1 1 -1-1-1')
 
     def test_heartbeat_timeout_is_armed_at_boot(self):
         config = h.expand_fixture(ROOT / 'tests' / 'esp32-c3-one-metric.yaml')
