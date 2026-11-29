@@ -28,9 +28,12 @@
 - Public duration substitutions are validated in Jinja's arbitrary-precision
   integer domain before narrowing to ESPHome's 32-bit scheduler time. Negative,
   zero where invalid, non-integer-literal, overflowing, and scheduler-sentinel
-  values fail at compile time; intentional zero values still mean "disabled".
-  Guards apply to every generated C++ duration token and to remote package
-  consumers through the shared YAML.
+  values fail at compile time. Zero is accepted only for settings that explicitly
+  document it; depending on the setting it either disables the feature or
+  requests immediate release/clear. Other guarded durations retain their
+  documented positive minimum. See the configuration reference for each setting's
+  exact behavior. Guards apply to every generated C++ duration token and to
+  remote package consumers through the shared YAML.
 - The remaining native time fields moved to guarded integer milliseconds and
   explicit `!lambda` values: `camera_hold_time_ms` (`15000`),
   `camera_clear_delay_ms` (`2000`), `camera_download_timeout_ms` (`20000`),
@@ -79,8 +82,9 @@
   The public C-string encoder still keeps one static `std::string` copy per
   emitted value; removing that optional allocation is deferred.
 - Added executable host-side regressions that extract real lambda bodies from
-  expanded YAML and compile/run them; CI runs the suite in every matrix job
-  and also compiles the weather-station host preview fixture.
+  expanded YAML and compile/run them. CI runs the suite once in `shared-checks`;
+  the 14-profile firmware matrix and weather-station host preview depend on
+  that job.
 
 ## 0.9.0 — 2026-11-20
 

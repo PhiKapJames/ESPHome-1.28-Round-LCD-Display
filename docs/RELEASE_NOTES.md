@@ -83,9 +83,11 @@ see the [changelog](../CHANGELOG.md).
   `camera_clear_delay_ms`, `camera_download_timeout_ms`,
   `camera_error_hold_time_ms`, and `ha_heartbeat_timeout_ms`, must be strict
   integer milliseconds validated in Jinja before narrowing to ESPHome's 32-bit
-  scheduler time. Zero remains valid only where it means "disabled";
-  scheduler-sentinel, fractional, and overflowing values are rejected. The five
-  migrated native fields emit bounded `uint32_t` values through `!lambda`.
+  scheduler time. Zero is accepted only for settings that explicitly document
+  it; it either disables the feature or requests immediate release/clear. Other
+  guarded durations retain their documented positive minimum. Scheduler-sentinel,
+  fractional, and overflowing values are rejected. The five migrated native
+  fields emit bounded `uint32_t` values through `!lambda`.
 - Unavailable, unknown, non-finite, and stale HA values render as placeholders.
   Effective availability requires qualified authenticated transport connections
   and, when configured, fresh heartbeat confirmation. Overlapping qualified
@@ -127,11 +129,11 @@ configuration has not been confirmed.
 
 ## Validation state
 
-GitHub Actions validates and compiles 14 synthetic profiles across C3, C6, and
-S3, including local mirrors of every public example. Every matrix job runs the
-repository privacy/structure checks,
-`esphome config`, and a full `esphome compile`. The config step also rejects
-unresolved-substitution warnings.
+GitHub Actions runs repository privacy/structure checks and the behavioral
+regression suite once in `shared-checks`. The 14-profile firmware matrix and
+weather-station host preview depend on that job. Each firmware matrix job runs
+`esphome config` and a full `esphome compile`; configuration validation also
+rejects unresolved-substitution warnings.
 
 Synthetic CI proves source/configuration/toolchain compatibility. It does not
 replace validation of a private device YAML or physical-device testing. See

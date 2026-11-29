@@ -319,11 +319,16 @@ void on_connect(std::string client_info, std::string client_address) {{
 }}
 """
         else:
+            # Keep the previous layout's registration return inside its own
+            # function: in ESPHome it returns from the lambda, not the YAML action.
             connected = next(step['lambda'] for step in steps
                              if 'lambda' in step)
             connect_actions = f"""\
-void on_connect(std::string client_info, std::string client_address) {{
+void register_client(std::string client_info, std::string client_address) {{
 {connected}
+}}
+void on_connect(std::string client_info, std::string client_address) {{
+  register_client(client_info, client_address);
   recover();
 }}
 """
@@ -399,6 +404,9 @@ return 0;
             '// actions live in the prelude', includes=INCLUDES,
             prelude=prelude, signature='void harness_body()', main_body=main)
         self.assertEqual(result.returncode, 0, result.stderr)
+        observed = result.stdout.strip().split()
+        self.assertEqual(observed[1], '01',
+                         'logger login must not restore HA availability')
         self.assertEqual(result.stdout.strip(), '011 01 101 012')
 
     def test_overlapping_qualified_connections_are_counted(self):
